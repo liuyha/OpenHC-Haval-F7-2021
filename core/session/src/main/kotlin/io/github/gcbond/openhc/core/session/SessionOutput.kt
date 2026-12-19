@@ -178,6 +178,11 @@ sealed class SessionEvent : SessionOutput {
         override fun toString() = "DeviceSessionReady($keepAlive)"
     }
 
+    /** 设备信息中的手机显示名，只供当前会话展示，不写入日志。 */
+    class PhoneName(val name: String) : SessionEvent() {
+        override fun toString() = "PhoneName(内容不显示)"
+    }
+
     /** 手机通告了投屏控制端口，开始连投屏。 */
     class ProjectionRequested(val port: Int) : SessionEvent() {
         override fun toString() = "ProjectionRequested($port)"

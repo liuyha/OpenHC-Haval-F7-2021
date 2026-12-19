@@ -1,8 +1,14 @@
 package io.github.gcbond.openhc.ui
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +41,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.gcbond.openhc.R
+import io.github.gcbond.openhc.audio.MicPermission
+import io.github.gcbond.openhc.core.dmsdp.audio.AudioCodec
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.media.AudioPreview
 import io.github.gcbond.openhc.platform.media.AudioStreamChoice
@@ -45,115 +56,190 @@ import io.github.gcbond.openhc.platform.media.AudioTuning
 import io.github.gcbond.openhc.platform.media.AudioUsage
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.PcmPhoneRecord
+import io.github.gcbond.openhc.startup.BootStart
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
 
-/**
- * 设置页「声音（实验）」一组：总开关、声音延后、导航声道、音乐声道和通话声道（带试听）、通话时对方的声音、
- * 已自动改用 AAC 的手机（可以恢复）。
- * 改动在下次连接时生效。
- */
+/** 日常设置和原有的声道试听、按设备恢复 PCM 共用同一份连接偏好。 */
 @Composable
-internal fun AudioSettingsSection() {
+internal fun AudioSettingsSection(advanced: Boolean) {
     val context = LocalContext.current
     val prefs = remember(context) { AudioPreferences(context) }
+    if (advanced) return AdvancedAudio(prefs)
     var enabled by remember { mutableStateOf(prefs.enabled) }
     var delay by remember { mutableIntStateOf(prefs.delayMillis) }
+    var codec by remember { mutableStateOf(prefs.codec) }
+    var multiBus by remember { mutableStateOf(prefs.multiBus) }
+    SwitchRow(
+        stringResource(R.string.settings_audio_enabled), stringResource(R.string.settings_audio_enabled_summary), enabled,
+    ) {
+        enabled = it
+        prefs.enabled = it
+    }
+    MicrophoneRow(prefs)
+    if (!enabled) return
+
+    val delays = AudioPreferences.DELAY_CHOICES
+    ChoiceRow(
+        stringResource(R.string.settings_audio_delay), stringResource(R.string.settings_audio_delay_summary),
+        delays.map { if (it == 0) stringResource(R.string.settings_audio_delay_min) else it.toString() },
+        delays.indexOf(delay),
+    ) {
+        delay = delays[it]
+        prefs.delayMillis = delay
+    }
+    GainRow(prefs)
+    val codecs = AudioCodec.entries
+    ChoiceRow(
+        stringResource(R.string.settings_audio_codec), stringResource(R.string.codec_summary),
+        codecs.map { it.label }, codecs.indexOf(codec),
+    ) {
+        codec = codecs[it]
+        prefs.codec = codec
+    }
+    SwitchRow(
+        stringResource(R.string.settings_audio_multi_bus), stringResource(R.string.split_summary), multiBus,
+    ) {
+        multiBus = it
+        prefs.multiBus = it
+    }
+}
+
+/** 麦克风与扬声器独立。缺录音权限时可主动申请，系统不再弹框时可跳转应用权限页。 */
+@Composable
+private fun MicrophoneRow(prefs: AudioPreferences) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    var enabled by remember { mutableStateOf(prefs.micEnabled) }
+    var granted by remember { mutableStateOf(MicPermission.granted(context)) }
+    var asked by remember { mutableStateOf(prefs.micPermissionAsked) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        asked = true
+        if (!it) Toast.makeText(context, R.string.mic_permission_denied, Toast.LENGTH_LONG).show()
+    }
+    LifecycleResumeEffect(context) {
+        granted = MicPermission.granted(context)
+        onPauseOrDispose { }
+    }
+    SwitchRow(
+        stringResource(R.string.settings_mic_enabled),
+        stringResource(if (granted) R.string.mic_summary_granted else R.string.mic_summary),
+        checked = enabled,
+        action = {
+            if (enabled && !granted) {
+                val openSettings = asked && activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) == false
+                ActionButton(
+                    stringResource(if (openSettings) R.string.mic_settings else R.string.mic_request),
+                    onClick = {
+                        try {
+                            if (openSettings) {
+                                context.startActivity(BootStart.appDetailsIntent(context))
+                            } else {
+                                prefs.micPermissionAsked = true
+                                permission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, R.string.settings_boot_no_settings_page, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+            }
+        },
+    ) {
+        enabled = it
+        prefs.micEnabled = it
+    }
+}
+
+@Composable
+private fun GainRow(prefs: AudioPreferences) {
+    var value by remember { mutableIntStateOf(prefs.navigationGainDb) }
+    val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
+    val label = stringResource(R.string.settings_audio_navigation_gain)
+    SettingRow(label, stringResource(R.string.settings_audio_navigation_gain_summary)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { value = it.roundToInt().coerceIn(0, max) },
+                valueRange = 0f..max.toFloat(),
+                steps = max - 1,
+                onValueChangeFinished = { prefs.navigationGainDb = value },
+                modifier = Modifier.width(280.dp).semantics { contentDescription = label },
+                colors = SliderDefaults.colors(
+                    thumbColor = Palette.On, activeTrackColor = Palette.On, inactiveTrackColor = Palette.Track,
+                    activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
+                ),
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                stringResource(R.string.settings_audio_navigation_gain_plus, value),
+                style = carText(20), color = Palette.Text, modifier = Modifier.widthIn(min = 80.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdvancedAudio(prefs: AudioPreferences) {
     var navigationStream by remember { mutableIntStateOf(prefs.navigationStream) }
-    var navigationGain by remember { mutableIntStateOf(prefs.navigationGainDb) }
     var mediaStream by remember { mutableIntStateOf(prefs.mediaStream) }
     var callStream by remember { mutableIntStateOf(prefs.callStream) }
     var callQuieter by remember { mutableIntStateOf(prefs.callQuieterDb) }
     var fallbacks by remember { mutableStateOf(prefs.pcmFallbacks().records.filter { it.useAac }) }
-
-    SettingsGroup(stringResource(R.string.settings_audio)) {
-        SwitchRow(
-            title = stringResource(R.string.settings_audio_enabled),
-            summary = stringResource(R.string.settings_audio_enabled_summary),
-            checked = enabled,
-            description = stringResource(R.string.settings_audio_hint),
-        ) {
-            enabled = it
-            prefs.enabled = it
-        }
-        val delays = AudioPreferences.DELAY_CHOICES
-        ChoiceRow(
-            title = stringResource(R.string.settings_audio_delay),
-            summary = stringResource(R.string.settings_audio_delay_summary),
-            options = delays.map {
-                if (it == 0) stringResource(R.string.settings_audio_delay_min) else stringResource(R.string.settings_audio_delay_plus, it)
-            },
-            selected = delays.indexOf(delay),
-            description = stringResource(R.string.settings_audio_delay_hint),
-        ) { index ->
-            delay = delays[index]
-            prefs.delayMillis = delays[index]
-        }
-        StreamRow(
-            title = stringResource(R.string.settings_audio_navigation_stream),
-            summary = stringResource(R.string.settings_audio_navigation_stream_summary),
-            description = stringResource(R.string.settings_audio_navigation_stream_hint),
-            usage = AudioUsage.NAVIGATION,
-            selected = navigationStream,
-            lowLatency = prefs.lowLatency,
-        ) {
-            navigationStream = it
-            prefs.navigationStream = it
-        }
-        GainRow(
-            title = stringResource(R.string.settings_audio_navigation_gain),
-            summary = stringResource(R.string.settings_audio_navigation_gain_summary),
-            description = stringResource(R.string.settings_audio_navigation_gain_hint),
-            value = navigationGain,
-            onValueChange = { navigationGain = it },
-            onValueChangeFinished = { prefs.navigationGainDb = navigationGain },
-        )
-        StreamRow(
-            title = stringResource(R.string.settings_audio_media_stream),
-            summary = stringResource(R.string.settings_audio_media_stream_summary),
-            description = stringResource(R.string.settings_audio_media_stream_hint),
-            usage = AudioUsage.MEDIA,
-            selected = mediaStream,
-            lowLatency = prefs.lowLatency,
-        ) {
-            mediaStream = it
-            prefs.mediaStream = it
-        }
-        StreamRow(
-            title = stringResource(R.string.settings_audio_call_stream),
-            summary = stringResource(R.string.settings_audio_call_stream_summary),
-            description = stringResource(R.string.settings_audio_call_stream_hint),
-            usage = AudioUsage.CALL,
-            selected = callStream,
-            lowLatency = prefs.lowLatency,
-        ) {
-            callStream = it
-            prefs.callStream = it
-        }
-        val quieter = AudioPreferences.CALL_QUIETER_CHOICES
-        ChoiceRow(
-            title = stringResource(R.string.settings_audio_call_quieter),
-            summary = stringResource(R.string.settings_audio_call_quieter_summary),
-            options = quieter.map {
-                if (it == 0) stringResource(R.string.settings_audio_call_quieter_none) else stringResource(R.string.settings_audio_call_quieter_db, it)
-            },
-            selected = quieter.indexOf(callQuieter),
-            description = stringResource(R.string.settings_audio_call_quieter_hint),
-        ) { index ->
-            callQuieter = quieter[index]
-            prefs.callQuieterDb = quieter[index]
-        }
-        GroupRow {
-            RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
-            if (fallbacks.isEmpty()) {
-                RowDescription(stringResource(R.string.settings_audio_fallback_none), Modifier.padding(top = 2.dp))
-            } else {
-                for (record in fallbacks) {
-                    FallbackRow(record) {
-                        prefs.forgetPcmFallback(record.key)
-                        fallbacks = prefs.pcmFallbacks().records.filter { it.useAac }
-                    }
+    if (!prefs.enabled) Note(stringResource(R.string.advanced_audio_disabled))
+    StreamRow(
+        title = stringResource(R.string.settings_audio_navigation_stream),
+        description = stringResource(R.string.settings_audio_navigation_stream_hint),
+        usage = AudioUsage.NAVIGATION,
+        selected = navigationStream,
+        lowLatency = prefs.lowLatency,
+    ) {
+        navigationStream = it
+        prefs.navigationStream = it
+    }
+    StreamRow(
+        title = stringResource(R.string.settings_audio_media_stream),
+        description = stringResource(R.string.settings_audio_media_stream_hint),
+        usage = AudioUsage.MEDIA,
+        selected = mediaStream,
+        lowLatency = prefs.lowLatency,
+    ) {
+        mediaStream = it
+        prefs.mediaStream = it
+    }
+    StreamRow(
+        title = stringResource(R.string.settings_audio_call_stream),
+        description = stringResource(R.string.settings_audio_call_stream_hint),
+        usage = AudioUsage.CALL,
+        selected = callStream,
+        lowLatency = prefs.lowLatency,
+    ) {
+        callStream = it
+        prefs.callStream = it
+    }
+    val quieter = AudioPreferences.CALL_QUIETER_CHOICES
+    ChoiceRow(
+        title = stringResource(R.string.settings_audio_call_quieter),
+        summary = stringResource(R.string.settings_audio_call_quieter_summary),
+        options = quieter.map {
+            if (it == 0) stringResource(R.string.settings_audio_call_quieter_none) else stringResource(R.string.settings_audio_call_quieter_db, it)
+        },
+        selected = quieter.indexOf(callQuieter),
+    ) { index ->
+        callQuieter = quieter[index]
+        prefs.callQuieterDb = quieter[index]
+    }
+    GroupRow {
+        RowHeader(stringResource(R.string.settings_audio_fallback_title), stringResource(R.string.settings_audio_fallback_help))
+        if (fallbacks.isEmpty()) {
+            RowDescription(stringResource(R.string.settings_audio_fallback_none), Modifier.padding(top = 2.dp))
+        } else {
+            for (record in fallbacks) {
+                FallbackRow(record) {
+                    prefs.forgetPcmFallback(record.key)
+                    fallbacks = prefs.pcmFallbacks().records.filter { it.useAac }
                 }
             }
         }
@@ -191,7 +277,6 @@ private class PreviewNote(val text: String, val warn: Boolean)
 @Composable
 private fun StreamRow(
     title: String,
-    summary: String,
     description: String,
     usage: AudioUsage,
     selected: Int,
@@ -202,10 +287,10 @@ private fun StreamRow(
     val main = remember { Handler(Looper.getMainLooper()) }
     var previewing by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<PreviewNote?>(null) }
-    GroupRow(spacing = if (LocalCompact.current) 8.dp else 10.dp) {
+    GroupRow(spacing = 10.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                RowHeader(title, description, summary = summary)
+                RowHeader(title, description)
                 note?.let { RowNote(it.text, warn = it.warn) }
             }
             Spacer(Modifier.width(12.dp))
@@ -236,54 +321,6 @@ private fun StreamRow(
     }
 }
 
-/** 导航增益：每 1 dB 一档的滑杆，右边显示当前值（0 为「关」）。拖动只改界面，松手才写设置。 */
-@Composable
-private fun GainRow(
-    title: String,
-    summary: String,
-    description: String,
-    value: Int,
-    onValueChange: (Int) -> Unit,
-    onValueChangeFinished: () -> Unit,
-) {
-    val compact = LocalCompact.current
-    val max = AudioTuning.MAX_NAVIGATION_GAIN_DB
-    GroupRow {
-        RowHeader(title, description, summary = summary)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = if (compact) 4.dp else 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Slider(
-                value = value.toFloat(),
-                onValueChange = { onValueChange(it.roundToInt().coerceIn(0, max)) },
-                valueRange = 0f..max.toFloat(),
-                steps = max - 1,
-                onValueChangeFinished = onValueChangeFinished,
-                modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(
-                    thumbColor = Palette.On,
-                    activeTrackColor = Palette.On,
-                    inactiveTrackColor = Palette.SegmentBackground,
-                ),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = if (value == 0) {
-                    stringResource(R.string.settings_audio_navigation_gain_off)
-                } else {
-                    stringResource(R.string.settings_audio_navigation_gain_plus, value)
-                },
-                style = UiType.option(compact),
-                color = Palette.Text,
-                modifier = Modifier.widthIn(min = if (compact) 56.dp else 68.dp),
-            )
-        }
-    }
-}
-
 private fun previewNote(context: Context, result: AudioPreview.Result): PreviewNote = when {
     result.error != null -> PreviewNote(context.getString(R.string.settings_audio_preview_failed, result.error), warn = true)
     result.streamRejected -> PreviewNote(context.getString(R.string.settings_audio_preview_rejected, result.stream), warn = true)
@@ -294,7 +331,6 @@ private fun previewNote(context: Context, result: AudioPreview.Result): PreviewN
 /** 一排能左右滑的声道：「自动」和 1～20 号，选中的蓝底加粗。打开时滚到选中的那个附近。 */
 @Composable
 private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
-    val compact = LocalCompact.current
     val choices = remember { listOf(AudioStreamChoice.AUTO) + (AudioStreamChoice.MIN..AudioStreamChoice.MAX) }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (choices.indexOf(selected) - 2).coerceAtLeast(0))
     val auto = stringResource(R.string.settings_audio_stream_auto)
@@ -303,7 +339,7 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Palette.SegmentBackground)
+            .background(Palette.Track)
             .padding(3.dp)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -316,13 +352,13 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
                     .clip(RoundedCornerShape(6.dp))
                     .background(if (on) Palette.On else Color.Transparent)
                     .selectable(selected = on, role = Role.RadioButton) { onSelect(value) }
-                    .padding(vertical = if (compact) 5.dp else 7.dp),
+                    .padding(vertical = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (value == AudioStreamChoice.AUTO) auto else value.toString(),
-                    style = UiType.option(compact).copy(fontWeight = if (on) FontWeight.Bold else FontWeight.Normal),
-                    color = if (on) Palette.OnAccent else Palette.Text2,
+                    style = carText(19, if (on) FontWeight.Bold else FontWeight.Normal),
+                    color = if (on) Color.White else Palette.Text2,
                     maxLines = 1,
                 )
             }
@@ -334,4 +370,4 @@ private fun StreamChips(selected: Int, onSelect: (Int) -> Unit) {
 private const val PREVIEW_TAG = "OpenHC-Audio"
 
 /** 每个声道格子的宽度：「自动」两个字也放得下。 */
-private val CHIP_WIDTH = 52.dp
+private val CHIP_WIDTH = 64.dp

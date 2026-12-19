@@ -586,6 +586,11 @@ class ReceiverSession internal constructor(
                 DmsdpAction.CloseMicTransport -> closeMic(out)
                 is DmsdpEvent.EncryptionEnabled -> out.add(SessionEvent.DeviceSessionReady(o.keepAliveMode))
                 is DmsdpEvent.KeepAliveTimeout -> finish(EndReason.KeepAliveTimeout(o.mode), out)
+                is DmsdpEvent.PeerDeviceInfo -> {
+                    diag(SessionLayer.DMSDP, o.toString(), out)
+                    o.deviceName?.take(64)?.filterNot { it.isISOControl() }?.trim()?.takeIf { it.isNotEmpty() }
+                        ?.let { out.add(SessionEvent.PhoneName(it)) }
+                }
                 is DmsdpEvent.DisplayPortAnnounced -> beginHiSight(o.port, out)
                 is DmsdpEvent.ServiceStatusChanged -> {
                     diag(SessionLayer.DMSDP, o.toString(), out)

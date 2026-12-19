@@ -13,47 +13,28 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.CarHome
 import io.github.gcbond.openhc.connection.ConnectionController
+import io.github.gcbond.openhc.connection.DisplayArea
 import io.github.gcbond.openhc.connection.Notice
-import io.github.gcbond.openhc.connection.Phase
 import io.github.gcbond.openhc.connection.StartTrigger
 import io.github.gcbond.openhc.platform.log.Log
 import io.github.gcbond.openhc.platform.net.VpnConsent
 import io.github.gcbond.openhc.platform.usb.PhoneUsbMode
 import io.github.gcbond.openhc.platform.usb.UsbDescriber
+import io.github.gcbond.openhc.projection.SystemBars
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
-import io.github.gcbond.openhc.settings.PendingSetting
-import io.github.gcbond.openhc.settings.ReconnectReminder
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.ui.CarApp
 import io.github.gcbond.openhc.ui.HomeActions
-import io.github.gcbond.openhc.ui.HomeScreen
-import io.github.gcbond.openhc.ui.OpenHcTheme
-import io.github.gcbond.openhc.ui.Palette
-import io.github.gcbond.openhc.ui.ProjectionScreen
-import io.github.gcbond.openhc.ui.ReconnectReminderDialog
-import io.github.gcbond.openhc.ui.SettingsScreen
-import io.github.gcbond.openhc.ui.pendingSettingsSnapshot
+import io.github.gcbond.openhc.ui.identityProblem
 
 /**
  * 唯一的界面：首页、设置、全屏投屏页。连接本身在 [ConnectionController] 和前台服务里，界面关掉不影响。
@@ -119,8 +100,7 @@ class MainActivity : ComponentActivity() {
      * 记下 Activity 窗口大小（像素）。车机把屏幕的一部分留给系统时，应用窗口比整屏小；沉浸式投屏时投屏视图
      * 就是这块窗口，所以这里量到的尺寸连接时直接能用（见 [io.github.gcbond.openhc.connection.DisplayArea.screenFor]）。
      *
-     * 安卓 11 起有窗口大小的接口；更老的系统由「内容区 + 系统栏」反推（首页默认让系统栏占位）。
-     * 投屏页在显示时内容区已经是整块窗口，不能再这样反推，跳过（等投屏视图实测）。
+     * 首页和设置页同样是沉浸式，旧系统直接取装饰视图的大小，避免重复加上系统栏。
      */
     private fun recordWindowArea() {
         val width: Int
@@ -130,16 +110,9 @@ class MainActivity : ComponentActivity() {
             width = bounds.width()
             height = bounds.height()
         } else {
-            if (io.github.gcbond.openhc.connection.DisplayArea.projectionVisible) return
-            val decor = window.decorView
-            if (decor.width <= 0 || decor.height <= 0) return
-            val insets = androidx.core.view.ViewCompat.getRootWindowInsets(decor) ?: return
-            val bars = insets.getInsets(
-                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                    androidx.core.view.WindowInsetsCompat.Type.displayCutout(),
-            )
-            width = decor.width + bars.left + bars.right
-            height = decor.height + bars.top + bars.bottom
+            if (DisplayArea.projectionVisible) return
+            width = window.decorView.width
+            height = window.decorView.height
         }
         if (width > 0 && height > 0) {
             io.github.gcbond.openhc.connection.DisplayArea.onWindowArea(this, width, height)
@@ -164,7 +137,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(this)
-        Palette.dark = settings.darkTheme
+        SystemBars.hide(window, window.decorView)
         val actions = HomeActions(
             onStart = { requestStart(StartTrigger.BUTTON) },
             onStop = { controller.stop() },
@@ -173,15 +146,24 @@ class MainActivity : ComponentActivity() {
             onResetTrustStore = { controller.resetTrustStoreAndStart() },
         )
         setContent {
-            OpenHcTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
-                    AppRoot(controller, settings, identity, actions)
-                }
-            }
+            CarApp(
+                state = controller.state.collectAsState().value,
+                decoder = controller.decoder.collectAsState().value,
+                touchResets = controller.touchResets.collectAsState().value,
+                onInput = controller::sendInput,
+                settings = settings,
+                identityProblem = identityProblem(identity),
+                actions = actions,
+            )
         }
         // 窗口大小变了（车机切分屏、转屏、系统栏增减）就重新记一次；投屏页自己的布局由投屏视图实测。
         window.decorView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> recordWindowArea() }
         if (savedInstanceState == null) handleLaunch(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !DisplayArea.projectionVisible) SystemBars.hide(window, window.decorView)
     }
 
     override fun onStart() {
@@ -294,81 +276,5 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "OpenHC-App"
-    }
-}
-
-private enum class Screen { HOME, SETTINGS, PROJECTION }
-
-@Composable
-private fun AppRoot(
-    controller: ConnectionController,
-    settings: AppSettings,
-    identity: IdentityLoader.Result,
-    actions: HomeActions,
-) {
-    val state by controller.state.collectAsState()
-    val decoder by controller.decoder.collectAsState()
-    val touchResets by controller.touchResets.collectAsState()
-    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    // 已经自动切到投屏页的那次连接：用户按返回回到首页后，同一次连接不再强拉回去。
-    var autoShownAttempt by remember { mutableIntStateOf(0) }
-    val context = LocalContext.current
-    // 进设置页时「下次连接才生效」各项的值；回首页时对比，正在进行的连接用不上的改动弹框提醒。
-    var settingsOnEntry by remember { mutableStateOf<Map<PendingSetting, String>?>(null) }
-    var reconnectReminder by remember { mutableStateOf<List<PendingSetting>>(emptyList()) }
-    var reminderWhileProjecting by remember { mutableStateOf(false) }
-    val openSettings = {
-        settingsOnEntry = pendingSettingsSnapshot(context, settings)
-        screen = Screen.SETTINGS
-    }
-
-    LaunchedEffect(state.phase, state.attempt) {
-        when {
-            state.phase == Phase.PROJECTING && autoShownAttempt != state.attempt -> {
-                autoShownAttempt = state.attempt
-                screen = Screen.PROJECTION
-            }
-            screen == Screen.PROJECTION && state.phase != Phase.PROJECTING -> screen = Screen.HOME
-            // 要输连接码时回首页，免得用户停在设置页看不到。
-            state.phase == Phase.PAIRING && screen == Screen.SETTINGS -> screen = Screen.HOME
-        }
-    }
-    // 已经启动的会话使用旧设置，需要重新连接才生效的改动给出提示。
-    val closeSettings = {
-        val before = settingsOnEntry
-        settingsOnEntry = null
-        if (before != null) {
-            reconnectReminder = ReconnectReminder.changed(
-                before,
-                pendingSettingsSnapshot(context, settings),
-                wiredActive = ReconnectReminder.wiredUsesOldSettings(state.phase),
-            )
-            reminderWhileProjecting = state.phase == Phase.PROJECTING
-        }
-        screen = Screen.HOME
-    }
-    // 返回键：设置页、投屏页都回首页；投屏时连接保持，可以再回到投屏画面。
-    BackHandler(enabled = screen != Screen.HOME) {
-        if (screen == Screen.SETTINGS) closeSettings() else screen = Screen.HOME
-    }
-
-    when (screen) {
-        Screen.HOME -> HomeScreen(
-            wired = state,
-            identity = identity,
-            actions = actions,
-            onShowProjection = {
-                if (state.phase == Phase.PROJECTING) screen = Screen.PROJECTION
-            },
-            onOpenSettings = openSettings,
-        )
-        Screen.SETTINGS -> {
-            val screenSpec = remember { io.github.gcbond.openhc.connection.DisplayArea.screenFor(context, settings.fullScreen) }
-            SettingsScreen(settings, screenSpec, onBack = closeSettings)
-        }
-        Screen.PROJECTION -> ProjectionScreen(state, decoder, touchResets, onInput = controller::sendInput)
-    }
-    if (reconnectReminder.isNotEmpty() && screen == Screen.HOME) {
-        ReconnectReminderDialog(reconnectReminder, reminderWhileProjecting) { reconnectReminder = emptyList() }
     }
 }

@@ -3,6 +3,10 @@
 
     <!-- 和手机之间的 TCP/UDP（经 USB 网卡）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 顶栏只读无线开关和联网状态，不扫描附近的设备或读取网络名称。 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- 连接期间留在前台，切到后台不断（安卓 9 起要声明）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- 安卓 14 起前台服务要按类型声明权限。 -->
@@ -24,6 +28,10 @@
     -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- 无线状态仅用于显示，缺少这两种硬件的车机仍可通过 USB 连接。 -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
 
     <!-- 通过车机的 USB 主机接口收发 HiCar 数据。 -->
     <uses-feature

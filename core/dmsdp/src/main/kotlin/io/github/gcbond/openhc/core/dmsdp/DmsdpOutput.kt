@@ -3,6 +3,7 @@ package io.github.gcbond.openhc.core.dmsdp
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioTransport
 import io.github.gcbond.openhc.core.common.toHex
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** DMSDP 层涉及的 TCP 连接。UDP 保活单独走 [DmsdpSession.onDatagram]。 */
 enum class DmsdpChannel {
@@ -167,6 +168,9 @@ sealed class DmsdpEvent : DmsdpOutput {
 
     /** 手机的设备信息（命令 101）。第一次收到时已回本机设备信息。 */
     class PeerDeviceInfo(val deviceId: String, val deviceType: Long, val device: JsonObject) : DmsdpEvent() {
+        val deviceName: String?
+            get() = (device["deviceName"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
         override fun toString() = "PeerDeviceInfo(deviceType=$deviceType)"
     }
 

@@ -35,8 +35,7 @@ internal object DisplayArea {
     var declaredHeight: Int = 0
 
     /**
-     * 投屏页正在前台（投屏视图挂上了窗口）：沉浸式布局下内容区已经是整块窗口，这时不能再按「内容区 + 系统栏」
-     * 反推窗口大小（安卓 11 以下没有窗口大小接口，见 [io.github.gcbond.openhc.MainActivity]）。
+     * 投屏视图已经挂到窗口。此时交给视图实测，避免老系统在底栏显隐时重复计算可用区域。
      */
     @Volatile
     var projectionVisible: Boolean = false
@@ -57,7 +56,7 @@ internal object DisplayArea {
 
     /**
      * 界面拿到 Activity 窗口大小后记下来（安卓 11 起是 `WindowManager.getCurrentWindowMetrics().bounds`，
-     * 更老的系统由界面按「内容区 + 系统栏」反推）。沉浸式投屏时投屏视图就是这块窗口，所以第一次连接也能按它声明。
+     * 更老的系统取沉浸式首页的装饰视图尺寸）。沉浸式投屏时投屏视图就是这块窗口，所以第一次连接也能按它声明。
      * 存进设置，重启后也用它。
      */
     fun onWindowArea(context: Context, width: Int, height: Int) {

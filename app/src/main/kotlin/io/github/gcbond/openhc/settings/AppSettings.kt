@@ -15,20 +15,14 @@ class AppSettings(context: Context) {
 
     /** 声明给手机的帧率；0 表示按屏幕刷新率。 */
     var fps: Int
-        get() = prefs.getInt(KEY_FPS, 0).coerceAtLeast(0)
-        set(value) = prefs.edit { putInt(KEY_FPS, value.coerceAtLeast(0)) }
+        get() = prefs.getInt(KEY_FPS, 0).takeIf { it in DisplayPlan.FPS_CHOICES } ?: 0
+        set(value) = prefs.edit { putInt(KEY_FPS, if (value in DisplayPlan.FPS_CHOICES) value else 0) }
 
     /** 「界面大小」：声明给手机的 DPI 按这个百分比缩小，只认设置页列出的档位，别的值按默认。下次连接生效。 */
     var uiScalePercent: Int
         get() = prefs.getInt(KEY_UI_SCALE, DisplayPlan.DEFAULT_UI_SCALE).takeIf { it in DisplayPlan.UI_SCALE_CHOICES }
             ?: DisplayPlan.DEFAULT_UI_SCALE
         set(value) = prefs.edit { putInt(KEY_UI_SCALE, value) }
-
-    /** 「分辨率」：屏幕实际尺寸的百分比（见 [DisplayPlan.RESOLUTION_CHOICES]），默认 100。下次连接生效。 */
-    var resolutionPercent: Int
-        get() = prefs.getInt(KEY_RESOLUTION, DisplayPlan.DEFAULT_RESOLUTION).takeIf { it in DisplayPlan.RESOLUTION_CHOICES }
-            ?: DisplayPlan.DEFAULT_RESOLUTION
-        set(value) = prefs.edit { putInt(KEY_RESOLUTION, value) }
 
     /**
      * USB 协议所需的本机固定地址。没有旧版标识且系统读不到地址时，首次生成后保存（见 [BluetoothSource.GENERATED]）。
@@ -61,10 +55,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_FULL_SCREEN, true)
         set(value) = prefs.edit { putBoolean(KEY_FULL_SCREEN, value) }
 
-    /** 界面用深色（默认）还是浅色：页面顶上的太阳 / 月亮切换。 */
-    var darkTheme: Boolean
-        get() = prefs.getBoolean(KEY_DARK_THEME, true)
-        set(value) = prefs.edit { putBoolean(KEY_DARK_THEME, value) }
+    /** 沿用旧版明确选择的明暗模式。首次安装为玻璃拟态、高亮。 */
+    var appearance: Appearance
+        get() = Appearance(
+            CardStyle.fromKey(prefs.getString(KEY_CARD_STYLE, null)),
+            prefs.getBoolean(KEY_DARK_THEME, false),
+        )
+        set(value) = prefs.edit {
+            putString(KEY_CARD_STYLE, value.style.key)
+            putBoolean(KEY_DARK_THEME, value.dark)
+        }
 
     /** 安卓 13 起的通知权限问过一次了（拒绝了也不再追问）。 */
     var notificationPermissionAsked: Boolean
@@ -95,7 +95,7 @@ class AppSettings(context: Context) {
         const val FILE = "openhc-settings"
         const val KEY_FPS = "fps"
         const val KEY_UI_SCALE = "ui_scale_percent"
-        const val KEY_RESOLUTION = "resolution_percent"
+        const val KEY_CARD_STYLE = "card_style"
         const val KEY_MANUAL_BT = "manual_bluetooth_address"
         const val KEY_GENERATED_BT = "generated_bluetooth_address"
         const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"

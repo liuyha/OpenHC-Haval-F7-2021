@@ -181,6 +181,7 @@ data class ConnectionUiState(
     val pinCode: String? = null,
     /** 手机已经连上控制通道：之后有线状态的中间变化不再影响阶段。 */
     val phoneConnected: Boolean = false,
+    val phoneName: String? = null,
     val video: VideoInfo? = null,
     /** 已收到第一帧。 */
     val firstFrame: Boolean = false,
@@ -196,7 +197,7 @@ data class ConnectionUiState(
     /** 用户要求保持连接：从开始到停止（含等拔线重插）都是 true。 */
     val active: Boolean = false,
 ) {
-    /** 不输出连接码。 */
+    /** 不输出连接码和手机名称。 */
     override fun toString(): String =
         "ConnectionUiState(phase=$phase, step=$step, attempt=$attempt, active=$active, video=$video, " +
             "firstFrame=$firstFrame, inputReady=$inputReady, notice=$notice, 连接码=${if (pinCode != null) "有" else "无"})"
@@ -227,7 +228,7 @@ object ConnectionReducer {
         )
 
         ConnectionSignal.StopRequested -> when (state.phase) {
-            Phase.IDLE -> state
+            Phase.IDLE -> if (state.notice == Notice.VpnConsentRequired) state.copy(notice = null) else state
             Phase.REPLUG_REQUIRED -> ConnectionUiState(phase = Phase.IDLE, attempt = state.attempt, active = false)
             else -> state.copy(phase = Phase.STOPPING, step = null, pinCode = null, inputReady = false)
         }
@@ -284,6 +285,7 @@ object ConnectionReducer {
             is SessionEvent.ShowPinCode -> state.copy(phase = Phase.PAIRING, step = null, pinCode = event.pinCode)
             is SessionEvent.Authenticated ->
                 state.copy(phase = Phase.CONNECTING, step = Step.DEVICE_SESSION, pinCode = null)
+            is SessionEvent.PhoneName -> state.copy(phoneName = event.name)
             is SessionEvent.DeviceSessionReady -> state.copy(phase = Phase.CONNECTING, step = Step.WAITING_PROJECTION)
             is SessionEvent.ProjectionRequested -> state.copy(phase = Phase.CONNECTING, step = Step.NEGOTIATING)
             is SessionEvent.VideoNegotiated ->

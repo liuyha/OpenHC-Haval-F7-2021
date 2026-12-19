@@ -16,15 +16,13 @@ internal fun MediaKeySettingsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { MediaKeyPreferences(context) }
     var enabled by remember { mutableStateOf(prefs.enabled) }
-    SettingsGroup(stringResource(R.string.settings_media_keys)) {
-        SwitchRow(
-            title = stringResource(R.string.settings_media_keys_enabled),
-            summary = stringResource(R.string.settings_media_keys_summary),
-            checked = enabled,
-            description = stringResource(R.string.settings_media_keys_hint),
-        ) {
-            enabled = it
-            prefs.enabled = it
-        }
+    SwitchRow(
+        title = stringResource(R.string.settings_media_keys_enabled),
+        summary = stringResource(R.string.settings_media_keys_summary),
+        checked = enabled,
+    ) {
+        enabled = it
+        prefs.enabled = it
     }
+    Note(stringResource(R.string.settings_media_keys_hint))
 }

@@ -193,6 +193,7 @@ internal class DesktopApp(private val options: DesktopOptions, private val out: 
                 if (event.mode == AuthMode.PIN_PAIRING) "认证成功：首次配对完成，配对记录已写入信任库，下次免码回连" else "认证成功：免码回连",
             )
             is SessionEvent.DeviceSessionReady -> log("设备会话已加密，保活方式：${event.keepAlive}")
+            is SessionEvent.PhoneName -> Unit // 不记录手机名称。
             is SessionEvent.ProjectionRequested -> log("手机通告了投屏端口 ${event.port}，开始连接投屏")
             SessionEvent.ProjectionPaused -> log("手机暂停了投屏（投屏界面上点了「车机」图标）")
             is SessionEvent.VideoNegotiated ->

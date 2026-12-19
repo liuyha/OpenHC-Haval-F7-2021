@@ -15,6 +15,23 @@ import io.github.gcbond.openhc.platform.usb.WiredEndReason
 
 // 连接状态 → 界面文字。
 
+internal fun statusLabel(state: ConnectionUiState): Int = when (state.phase) {
+    Phase.IDLE -> when (state.notice) {
+        null -> R.string.status_idle
+        Notice.VpnConsentRequired -> R.string.status_vpn
+        else -> R.string.status_failed
+    }
+    Phase.WAITING_FOR_PHONE -> R.string.status_waiting
+    Phase.WAITING_USB_PERMISSION -> R.string.status_usb
+    Phase.CONFIRM_ON_PHONE -> R.string.status_confirm
+    Phase.PAIRING -> R.string.status_pairing
+    Phase.PROJECTING -> R.string.phase_projecting
+    Phase.STOPPING -> R.string.status_stopping
+    Phase.REPLUG_REQUIRED -> R.string.status_interrupted
+    Phase.USB_DEBUGGING_ON -> R.string.status_debug
+    Phase.PREPARING, Phase.CONNECTING -> R.string.status_connecting
+}
+
 @Composable
 internal fun phaseTitle(phase: Phase): String = stringResource(
     when (phase) {

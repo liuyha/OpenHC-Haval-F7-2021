@@ -1,16 +1,20 @@
 package io.github.gcbond.openhc.diagnostics
 
-import android.annotation.TargetApi
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import io.github.gcbond.openhc.BuildConfig
 import io.github.gcbond.openhc.IdentityLoader
+import io.github.gcbond.openhc.OpenHcApp
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 import io.github.gcbond.openhc.settings.AppSettings
+import io.github.gcbond.openhc.settings.AudioPreferences
+import io.github.gcbond.openhc.settings.ClarityPreferences
+import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.startup.BootStart
 import java.io.File
 import java.io.FileOutputStream
@@ -52,7 +56,7 @@ internal object DiagnosticsExport {
         }
     }
 
-    @TargetApi(Build.VERSION_CODES.Q)
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveToDownloads(app: Context, name: String, now: Date): Result {
         val resolver = app.contentResolver
         val values = ContentValues().apply {
@@ -111,6 +115,11 @@ internal object DiagnosticsExport {
     private fun facts(app: Context, now: Date): List<Pair<String, String>> {
         val sdk = Build.VERSION.SDK_INT
         val metrics = app.resources.displayMetrics
+        val settings = AppSettings(app)
+        val appearance = settings.appearance
+        val audio = AudioPreferences(app)
+        // 只导出阶段和用户选择的选项，连接码、手机名和设备标识不放进摘要。
+        val phase = (app as? OpenHcApp)?.connection?.state?.value?.phase
         return listOf(
             "导出时间" to SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(now),
             "OpenHC" to "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}，${BuildConfig.BUILD_TYPE}）",
@@ -118,11 +127,24 @@ internal object DiagnosticsExport {
             "车机" to "${Build.MANUFACTURER} / ${Build.BRAND} / ${Build.MODEL}（${Build.DEVICE}，${Build.HARDWARE}）",
             "固件" to Build.DISPLAY,
             "屏幕" to "${metrics.widthPixels}x${metrics.heightPixels}，${metrics.densityDpi} dpi",
-            "界面大小" to "${AppSettings(app).uiScalePercent}%",
+            "连接阶段" to (phase?.name ?: "未知"),
+            "主题" to "${appearance.style.key} / ${if (appearance.dark) "暗黑" else "高亮"}",
+            "界面大小" to "${settings.uiScalePercent}%",
+            "全屏显示" to yesNo(settings.fullScreen),
+            "帧率" to (settings.fps.takeIf { it > 0 }?.let { "$it fps" } ?: "自动"),
+            "清晰度" to ClarityPreferences(app).clarity.key,
+            "车机播放" to yesNo(audio.enabled),
+            "车机麦克风" to yesNo(audio.micEnabled),
+            "音频编码" to audio.codec.name,
+            "声音延后" to "${audio.delayMillis} ms",
+            "导航增益" to "+${audio.navigationGainDb} dB",
+            "多声道分流" to yesNo(audio.multiBus),
+            "方向盘按键" to yesNo(MediaKeyPreferences(app).enabled),
             "连接参数" to if (IdentityLoader.load(app) is IdentityLoader.Result.Loaded) "已带" else "缺",
             "USB 主机模式" to yesNo(app.packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)),
             "插线时不再弹窗" to yesNo(UsbAutoConnect.isEnabled(app)),
             "开机自动打开" to yesNo(BootStart.isEnabled(app)),
+            "开机静默连接" to yesNo(BootStart.silentEffective(app)),
             "悬浮窗权限" to yesNo(BootStart.canDrawOverlays(app)),
         )
     }

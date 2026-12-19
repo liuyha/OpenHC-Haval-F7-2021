@@ -7,6 +7,7 @@
 | Kotlin 标准库 | JetBrains | Apache-2.0 |
 | kotlinx.serialization | JetBrains | Apache-2.0 |
 | AndroidX、Jetpack Compose | Android 开源项目 | Apache-2.0 |
+| Phosphor Icons 2.1.1（从车机原型转为 Android 矢量资源） | Phosphor Icons | MIT，[许可原文](../app/src/main/assets/licenses/LICENSE-Phosphor.txt)随 APK 分发 |
 | Bouncy Castle（bcprov-jdk18on，只用轻量级 API 做 X25519、Ed25519） | The Legion of the Bouncy Castle Inc. | MIT 风格的 Bouncy Castle 许可，原文见 [licenses/BouncyCastle.txt](licenses/BouncyCastle.txt) |
 
 ## 只在构建或测试时使用（不进安装包）

@@ -3,8 +3,6 @@
     <!-- 设置页：开机自动打开 -->
     <string name="settings_boot_title">启动</string>
     <string name="settings_boot">开机自动打开 OpenHC</string>
-    <string name="settings_boot_hint">车机开机、或熄火后再点火时自动打开 OpenHC。有的车机还要在系统里允许自启动，打开后按下面的提示设置。下次开机或点火时生效。</string>
-    <string name="settings_boot_wired">开机打开 OpenHC 后等插线，插上手机就连接。</string>
     <string name="settings_boot_overlay_granted">悬浮窗权限：已允许</string>
     <string name="settings_boot_overlay_missing">开机自动打开 OpenHC 需要悬浮窗权限。点这里授权，也可以在系统应用设置中为 OpenHC 打开「悬浮窗」或「显示在其他应用上层」。</string>
     <string name="settings_boot_overlay_not_needed">这台车机是安卓 %1$s，不需要悬浮窗权限。</string>
@@ -26,10 +24,8 @@
 
     <!-- 设置页：开机静默连接 -->
     <string name="settings_boot_silent">开机静默连接</string>
-    <string name="settings_boot_silent_hint">开机打开 OpenHC 时不显示首页，在后台等手机，连上了才显示投屏画面。等插线时通知栏有一条常驻通知。下次开机或点火时生效。</string>
-    <string name="settings_boot_silent_needs_boot">要先打开上面的「开机自动打开 OpenHC」。</string>
+    <string name="settings_boot_silent_needs_boot">请先开启「开机自动打开 OpenHC」</string>
     <string name="settings_boot_silent_needs_vpn">有线还没同意过 VPN 授权：先插上手机连一次有线，在弹框里同意，之后开机才能在后台等插线；在那之前开机照常打开首页。</string>
     <string name="settings_boot_silent_needs_notifications">没有通知权限：后台等待时看不到常驻通知。点这里去开。</string>
-    <string name="settings_boot_silent_wired">开机后不打开首页，在后台等插线；手机连上开始投屏时才把投屏画面带到前台（首次配对要输连接码时也会露出来）。</string>
     <string name="settings_boot_overlay_missing_silent">还差悬浮窗权限：没有它，手机连上时投屏画面出不来。点这里去开；找不到的话，在车机系统设置的「应用」里找到 OpenHC，打开「悬浮窗」或「显示在其他应用上层」。</string>
 </resources>

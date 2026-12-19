@@ -322,7 +322,7 @@ class ConnectionController(context: Context) {
         val fullScreen = settings.fullScreen
         val display = try {
             DisplayPlan.resolve(
-                DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent, settings.resolutionPercent,
+                DisplayArea.screenFor(app, fullScreen), ResolutionChoice.Auto, settings.fps, settings.uiScalePercent,
             )
         } catch (e: IllegalArgumentException) {
             return block(Notice.StartFailed("屏幕参数不对：${e.message}"))

@@ -43,6 +43,27 @@ class ConnectionReducerTest {
     )
 
     @Test
+    fun phoneNameIsPrivateAndOnlyLivesForOneAttempt() {
+        val event = SessionEvent.PhoneName("Test phone")
+        val state = run(*untilPhoneConnected, session(event), session(SessionEvent.VideoStarted(video)))
+        assertEquals("Test phone", state.phoneName)
+        assertEquals(Phase.PROJECTING, state.phase)
+        assertFalse(state.toString().contains(event.name))
+        assertFalse(event.toString().contains(event.name))
+        val finished = run(ConnectionSignal.AttemptFinished(EndCause.UserStop, false, false), from = state)
+        assertNull(finished.phoneName)
+        assertNull(run(session(event), from = finished).phoneName)
+        assertNull(run(ConnectionSignal.AttemptStarted(2), from = state).phoneName)
+    }
+
+    @Test
+    fun stopClearsThePermissionPromptWithoutStartingAnAttempt() {
+        val denied = run(ConnectionSignal.Blocked(Notice.VpnConsentRequired))
+        val stopped = run(ConnectionSignal.StopRequested, from = denied)
+        assertEquals(ConnectionUiState(), stopped)
+    }
+
+    @Test
     fun startsInIdle() {
         val state = ConnectionUiState()
         assertEquals(Phase.IDLE, state.phase)

@@ -6,7 +6,6 @@ import io.github.gcbond.openhc.core.dmsdp.audio.CarAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.MicStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneStateMessages
-import kotlinx.serialization.json.JsonPrimitive
 import java.security.SecureRandom
 
 /**
@@ -523,8 +522,7 @@ class DmsdpSession(
                 emit = { event ->
                     // 扬声器要按手机定声明（PCM 还是 AAC），所以先记下是哪台手机；正常在服务请求 104 之前到。
                     if (event is DmsdpEvent.PeerDeviceInfo) {
-                        val name = (event.device["deviceName"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                        speaker?.onPeerDevice(event.deviceId, name, config.phoneVersion)
+                        speaker?.onPeerDevice(event.deviceId, event.deviceName, config.phoneVersion)
                     }
                     out.event(event)
                 },

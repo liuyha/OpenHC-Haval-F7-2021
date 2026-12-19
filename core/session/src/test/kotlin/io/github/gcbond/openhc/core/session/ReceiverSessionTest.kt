@@ -14,6 +14,8 @@ import io.github.gcbond.openhc.core.hisight.HiSightChannel
 import io.github.gcbond.openhc.core.hisight.HiSightEndReason
 import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.core.hisight.HiSightOutput
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -160,6 +162,23 @@ class ReceiverSessionTest {
     private fun List<String>.endReason(): String = single { it.startsWith("event Ended") }
 
     // ---------------- 完整顺序 ----------------
+
+    @Test
+    fun deviceNameIsOptionalSingleLineAndRedactedWithoutSpeaker() {
+        val driver = Driver()
+        driver.toDeviceReady()
+        fun onInfo(name: JsonPrimitive): List<SessionOutput> {
+            driver.layers.dmsdp.onFeed = { _, _ ->
+                listOf(DmsdpEvent.PeerDeviceInfo("example", 1L, JsonObject(mapOf("deviceName" to name))))
+            }
+            return driver.session.onData(driver.idOf(SessionChannel.DMSDP_CONTROL), byteArrayOf(1), 0, 1, driver.now)
+        }
+        val events = onInfo(JsonPrimitive("  My phone\n  "))
+        assertEquals("My phone", events.filterIsInstance<SessionEvent.PhoneName>().single().name)
+        assertTrue(events.none { "My phone" in it.toString() })
+        assertTrue(onInfo(JsonPrimitive(123)).none { it is SessionEvent.PhoneName })
+        assertTrue(onInfo(JsonPrimitive(" \t ")).none { it is SessionEvent.PhoneName })
+    }
 
     @Test
     fun wiredFlowFollowsPrototypeOrder() {

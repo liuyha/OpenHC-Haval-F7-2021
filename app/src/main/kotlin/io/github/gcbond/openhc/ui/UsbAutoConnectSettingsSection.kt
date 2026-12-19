@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.ui
 
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,14 +16,18 @@ import io.github.gcbond.openhc.connection.UsbAutoConnect
 internal fun UsbAutoConnectSettingsSection() {
     val context = LocalContext.current
     var enabled by remember(context) { mutableStateOf(UsbAutoConnect.isEnabled(context)) }
+    var help by remember { mutableStateOf(false) }
     SwitchRow(
         title = stringResource(R.string.settings_usb_auto),
         summary = stringResource(R.string.settings_usb_auto_summary),
         checked = enabled,
-        description = stringResource(if (enabled) R.string.settings_usb_auto_hint_on else R.string.settings_usb_auto_hint_off),
     ) {
         UsbAutoConnect.setEnabled(context, it)
         // 以系统里的实际状态为准（切换失败时开关弹回去）。
         enabled = UsbAutoConnect.isEnabled(context)
+        if (enabled) Toast.makeText(context, R.string.usb_reminder, Toast.LENGTH_SHORT).show()
     }
+    Note(stringResource(if (enabled) R.string.settings_usb_auto_hint_on else R.string.settings_usb_auto_hint_off))
+    ActionButton(stringResource(R.string.connection_help), { help = true }, icon = R.drawable.ic_question, plain = true)
+    if (help) ConnectionHelp { help = false }
 }

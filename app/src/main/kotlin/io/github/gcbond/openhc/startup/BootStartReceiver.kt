@@ -24,7 +24,7 @@ class BootStartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!BootStartPolicy.isBootBroadcast(intent.action)) return
         val app = context.applicationContext
-        if (app is OpenHcApp && BootStart.isSilent(app)) {
+        if (app is OpenHcApp && BootStart.silentEffective(app)) {
             SilentBootWatch(app, goAsync()).start()
         } else {
             BootLaunchWatch(app, goAsync()).start()

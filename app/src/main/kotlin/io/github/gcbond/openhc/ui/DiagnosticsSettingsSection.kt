@@ -9,7 +9,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.diagnostics.DiagnosticsExport
 
@@ -22,34 +21,32 @@ internal fun DiagnosticsSettingsSection() {
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    SettingsGroup(stringResource(R.string.settings_group_diagnostics)) {
-        GroupRow(spacing = 8.dp) {
-            RowHeader(
-                stringResource(R.string.settings_diag_export),
-                stringResource(R.string.settings_diag_export_hint),
-                summary = stringResource(R.string.settings_diag_export_summary),
-            )
-            ActionButton(
-                text = stringResource(if (busy) R.string.settings_diag_exporting else R.string.settings_diag_export_button),
-                enabled = !busy,
-                onClick = {
-                    busy = true
-                    note = null
-                    val app = context.applicationContext
-                    val main = Handler(Looper.getMainLooper())
-                    Thread({
-                        val result = DiagnosticsExport.export(app)
-                        main.post {
-                            busy = false
-                            note = when (result) {
-                                is DiagnosticsExport.Result.Saved -> app.getString(R.string.settings_diag_saved, result.location) to false
-                                is DiagnosticsExport.Result.Failed -> app.getString(R.string.settings_diag_failed, result.reason) to true
-                            }
+    SettingRow(
+        title = stringResource(R.string.settings_diag_export),
+        summary = stringResource(R.string.settings_diag_export_summary),
+    ) {
+        ActionButton(
+            icon = R.drawable.ic_download_simple,
+            text = stringResource(if (busy) R.string.settings_diag_exporting else R.string.settings_diag_export_button),
+            enabled = !busy,
+            onClick = {
+                busy = true
+                note = null
+                val app = context.applicationContext
+                val main = Handler(Looper.getMainLooper())
+                Thread({
+                    val result = DiagnosticsExport.export(app)
+                    main.post {
+                        busy = false
+                        note = when (result) {
+                            is DiagnosticsExport.Result.Saved -> app.getString(R.string.settings_diag_saved, result.location) to false
+                            is DiagnosticsExport.Result.Failed -> app.getString(R.string.settings_diag_failed, result.reason) to true
                         }
-                    }, "OpenHC-DiagExport").start()
-                },
-            )
-            note?.let { (text, warn) -> RowNote(text, warn) }
-        }
+                    }
+                }, "OpenHC-DiagExport").start()
+            },
+        )
     }
+    note?.let { (text, warn) -> RowNote(text, warn) }
+    Note(stringResource(R.string.settings_diag_export_hint))
 }

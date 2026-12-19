@@ -87,7 +87,7 @@ data class WindowArea(val width: Int, val height: Int, val screenWidth: Int, val
     }
 }
 
-/** 设置里的分辨率选项。 */
+/** 画布的尺寸来源。车机连接始终用 Auto，Fixed 用于显式指定画布的兼容性测试。 */
 sealed class ResolutionChoice {
     /** 按屏幕实际尺寸。 */
     object Auto : ResolutionChoice() {
@@ -122,8 +122,7 @@ sealed class ResolutionChoice {
  * 声明给手机的画布怎么定。纯逻辑。
  *
  * - 画布：自动时优先取投屏视图实测的区域或 Activity 窗口大小（车机可能把屏幕的一部分留给系统，应用窗口比整屏小），
- *   都拿不到才取整屏，再按设置里的「分辨率」百分比等比缩小（宽高比不变，
- *   车机显示时放大铺满，触摸坐标按同样比例换回去）；宽高向下取偶数（H.264 按宏块编码，奇数边长没意义）。
+ *   都拿不到才取整屏。车机按可用区域的原生尺寸声明，宽高向下取偶数。
  * - DPI：按屏幕 DPI 声明；画布比屏幕小时，车机显示时会把画面放大，DPI 按同样比例缩小，手机界面上的元素在车机屏上
  *   的实际大小就不变。再乘以设置里的「界面大小」百分比：有的车机为了好点按把系统 DPI 设得偏高，大屏上手机界面
  *   显得很大，声明的 DPI 调小后手机按更小的缩放排版，同一屏放得下更多内容；画布和码率不变。缩放比例（density）= DPI / 160。
@@ -131,7 +130,7 @@ sealed class ResolutionChoice {
  * - 关键帧间隔（GOP）：一律声明，约 [KEY_FRAME_SECONDS] 秒一个关键帧，见 [keyFrameInterval]。
  */
 object DisplayPlan {
-    /** 设置页列出的固定分辨率（常见车机屏）。 */
+    /** 常见的固定画布尺寸。 */
     val PRESETS: List<ResolutionChoice.Fixed> = listOf(
         ResolutionChoice.Fixed(1920, 1080),
         ResolutionChoice.Fixed(1280, 720),
@@ -146,7 +145,7 @@ object DisplayPlan {
 
     const val DEFAULT_UI_SCALE = 100
 
-    /** 设置页列出的「分辨率」（屏幕实际尺寸的百分比，等比缩小），第一个是默认。 */
+    /** 旧版画布比例，保留换算测试。连接时不再读取旧版保存的比例。 */
     val RESOLUTION_CHOICES: List<Int> = listOf(100, 75, 50)
 
     const val DEFAULT_RESOLUTION = 100
@@ -195,7 +194,7 @@ object DisplayPlan {
         )
     }
 
-    /** 设置页显示用：这块屏幕按 [resolutionPercent] 缩小后声明的画布宽、高。 */
+    /** 按 [resolutionPercent] 换算并向下对齐到偶数宽、高。 */
     fun canvasFor(screen: ScreenSpec, resolutionPercent: Int): Pair<Int, Int> =
         even(scaled(screen.width, resolutionPercent)) to even(scaled(screen.height, resolutionPercent))
 

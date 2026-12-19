@@ -31,6 +31,17 @@ class ReconnectReminderTest {
     }
 
     @Test
+    fun newlyExposedAudioOptionsRemindOnlyForAnActiveConnection() {
+        val audio = listOf(
+            PendingSetting.MIC_ENABLED, PendingSetting.NAVIGATION_GAIN,
+            PendingSetting.AUDIO_CODEC, PendingSetting.MULTI_BUS,
+        )
+        val next = base + audio.associateWith { "changed" }
+        assertEquals(audio, ReconnectReminder.changed(base, next, wiredActive = true))
+        assertTrue(ReconnectReminder.changed(base, next, wiredActive = false).isEmpty())
+    }
+
+    @Test
     fun changedBackToTheSameValueIsNotAChange() {
         assertTrue(ReconnectReminder.changed(base, after(), wiredActive = true).isEmpty())
     }

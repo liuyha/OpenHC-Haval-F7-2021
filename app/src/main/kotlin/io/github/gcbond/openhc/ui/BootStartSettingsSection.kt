@@ -34,7 +34,7 @@ import java.util.Date
 internal fun BootStartSettingsSection() {
     val context = LocalContext.current
     var enabled by remember(context) { mutableStateOf(BootStart.isEnabled(context)) }
-    var silent by remember(context) { mutableStateOf(BootStart.isSilent(context)) }
+    var silent by remember(context) { mutableStateOf(BootStart.silentEffective(context)) }
     var notifications by remember(context) { mutableStateOf(notificationsGranted(context)) }
     val vpnGranted = remember(context) { VpnConsent.isGranted(context) }
     var overlay by remember(context) { mutableStateOf(BootStart.canDrawOverlays(context)) }
@@ -61,82 +61,75 @@ internal fun BootStartSettingsSection() {
         }
         if (!opened) Toast.makeText(context, noSettingsPage, Toast.LENGTH_LONG).show()
     }
-    val afterBoot = if (silent) R.string.settings_boot_silent_wired else R.string.settings_boot_wired
     val silentNote = when {
-        !enabled -> stringResource(R.string.settings_boot_silent_needs_boot)
         !silent -> null
         !vpnGranted -> stringResource(R.string.settings_boot_silent_needs_vpn)
         !notifications -> stringResource(R.string.settings_boot_silent_needs_notifications)
         else -> null
     }
 
-    SettingsGroup(stringResource(R.string.settings_boot_title)) {
-        SwitchRow(
-            title = stringResource(R.string.settings_boot),
-            summary = stringResource(R.string.settings_boot_summary),
-            checked = enabled,
-            description = stringResource(R.string.settings_boot_hint),
-            note = if (enabled) stringResource(afterBoot) else null,
-            noteWarn = false,
-        ) {
-            BootStart.setEnabled(context, it)
-            // 以系统里的实际状态为准（切换失败时开关弹回去）。
-            enabled = BootStart.isEnabled(context)
-        }
-        // 开机静默连接还没在车上验证过，暂时不显示（见 BootStart.SILENT_AVAILABLE）。
-        if (BootStart.SILENT_AVAILABLE) SwitchRow(
-            title = stringResource(R.string.settings_boot_silent),
-            summary = stringResource(R.string.settings_boot_silent_summary),
-            checked = silent,
-            description = stringResource(R.string.settings_boot_silent_hint),
-            note = silentNote,
-            onNoteClick = if (enabled && silent && !notifications) {
-                { openFirstAvailable(listOf(notificationSettingsIntent(context), BootStart.appDetailsIntent(context))) }
-            } else {
-                null
-            },
-            enabled = enabled,
-        ) {
-            BootStart.setSilent(context, it)
-            silent = it
-            if (it && !notifications) {
-                try {
-                    notificationPermission.launch(POST_NOTIFICATIONS)
-                } catch (e: ActivityNotFoundException) {
-                    // 系统没有权限申请页：这一行的提示会让车主去系统设置里开。
-                }
+    SwitchRow(
+        title = stringResource(R.string.settings_boot),
+        summary = stringResource(R.string.settings_boot_summary),
+        checked = enabled,
+    ) {
+        BootStart.setEnabled(context, it)
+        // 以系统里的实际状态为准（切换失败时开关弹回去）。
+        enabled = BootStart.isEnabled(context)
+        silent = BootStart.silentEffective(context)
+    }
+    SwitchRow(
+        title = stringResource(R.string.settings_boot_silent),
+        summary = stringResource(if (enabled) R.string.settings_boot_silent_summary else R.string.settings_boot_silent_needs_boot),
+        checked = silent,
+        note = silentNote,
+        onNoteClick = if (enabled && silent && vpnGranted && !notifications) {
+            { openFirstAvailable(listOf(notificationSettingsIntent(context), BootStart.appDetailsIntent(context))) }
+        } else {
+            null
+        },
+        enabled = enabled,
+    ) {
+        BootStart.setSilent(context, it)
+        silent = BootStart.silentEffective(context)
+        if (silent && !notifications) {
+            try {
+                notificationPermission.launch(POST_NOTIFICATIONS)
+            } catch (e: ActivityNotFoundException) {
+                // 系统没有权限申请页：这一行的提示会让车主去系统设置里开。
             }
         }
-        if (!enabled) return@SettingsGroup
+    }
+    Note(stringResource(R.string.boot_note))
+    if (!enabled) return
 
-        // 悬浮窗权限
-        when {
-            !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) -> GroupRow {
-                RowDescription(stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE))
-            }
-            overlay -> GroupRow { RowDescription(stringResource(R.string.settings_boot_overlay_granted)) }
-            else -> GroupRow(
-                Modifier.clickable(role = Role.Button) {
-                    openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
-                },
-            ) {
-                RowNote(stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing))
-            }
+    // 悬浮窗权限
+    when {
+        !BootStartPolicy.overlayRequired(Build.VERSION.SDK_INT) -> GroupRow {
+            RowDescription(stringResource(R.string.settings_boot_overlay_not_needed, Build.VERSION.RELEASE))
         }
-        GroupRow(spacing = 8.dp) {
-            RowHeader(stringResource(R.string.settings_boot_autostart_title), stringResource(R.string.settings_boot_autostart_note))
-            ActionButton(
-                stringResource(R.string.settings_boot_open_app_settings),
-                onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
-            )
+        overlay -> GroupRow { RowDescription(stringResource(R.string.settings_boot_overlay_granted)) }
+        else -> GroupRow(
+            Modifier.clickable(role = Role.Button) {
+                openFirstAvailable(listOf(BootStart.overlaySettingsIntent(context), BootStart.appDetailsIntent(context)))
+            },
+        ) {
+            RowNote(stringResource(if (silent) R.string.settings_boot_overlay_missing_silent else R.string.settings_boot_overlay_missing))
         }
-        // 上次开机的结果
-        val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)
-        if (record != null || !seen) {
-            GroupRow(spacing = 4.dp) {
-                if (record != null) RowDescription(lastBootText(record), color = Palette.Text)
-                if (!seen) RowDescription(stringResource(R.string.settings_boot_not_seen))
-            }
+    }
+    GroupRow(spacing = 8.dp) {
+        RowHeader(stringResource(R.string.settings_boot_autostart_title), stringResource(R.string.settings_boot_autostart_note))
+        ActionButton(
+            stringResource(R.string.settings_boot_open_app_settings),
+            onClick = { openFirstAvailable(listOf(BootStart.appDetailsIntent(context))) },
+        )
+    }
+    // 上次开机的结果
+    val seen = BootStartPolicy.bootSeenSinceInstall(record, installStamp = installedAt)
+    if (record != null || !seen) {
+        GroupRow(spacing = 4.dp) {
+            if (record != null) RowDescription(lastBootText(record), color = Palette.Text)
+            if (!seen) RowDescription(stringResource(R.string.settings_boot_not_seen))
         }
     }
 }
