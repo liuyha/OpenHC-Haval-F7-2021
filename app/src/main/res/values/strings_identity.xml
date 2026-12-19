@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 首页：安装包不完整时的兜底提示 -->
+    <string name="home_identity_title">缺少有效的连接参数</string>
+    <string name="home_identity_missing">安装包中缺少 openhc-identity.json。请按 README 中的构建说明配置连接参数，重新构建并安装。</string>
+    <string name="home_identity_invalid">安装包中的 openhc-identity.json 无效（%1$s）。请检查连接参数后重新构建并安装。</string>
+</resources>

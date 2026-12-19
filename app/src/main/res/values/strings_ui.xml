@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 首页 -->
+    <string name="home_vehicle">哈弗 F7 2021 款 · USB 有线连接</string>
+    <string name="home_pin_description">连接码 %1$s</string>
+
+    <!-- 设置页：分组名与分段选择里的短选项 -->
+    <string name="settings_group_picture">画面</string>
+    <string name="settings_group_connection">USB 连接</string>
+    <string name="settings_group_audio_debug">声音调试</string>
+    <string name="settings_choice_auto">自动</string>
+    <string name="settings_audio_codec_pcm_short">PCM</string>
+    <string name="settings_audio_codec_aac_short">AAC</string>
+    <string name="settings_audio_transport_tcp_short">TCP</string>
+    <string name="settings_audio_transport_udp_short">UDP</string>
+    <string name="settings_mic_profile_pcm_short">声明 PCM</string>
+    <string name="settings_mic_profile_none_short">不声明</string>
+    <string name="settings_clarity_standard_short">标准</string>
+    <string name="settings_clarity_high_short">高</string>
+    <string name="settings_clarity_highest_short">最高</string>
+</resources>
