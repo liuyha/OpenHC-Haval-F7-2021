@@ -240,6 +240,19 @@ class MicSessionTest {
     }
 
     @Test
+    fun waitingForTheMicDoesNotMakeFollowUpSpeechSecondsOld() {
+        val session = streaming(MicRecorder())
+        val chunk = ByteArray(640)
+        fun send(time: Long): Long =
+            timestamp(openMic(session.sendMicAudio(chunk, 0, chunk.size, time).sends(DmsdpChannel.MIC).single()))
+        // 连上后 3.2 秒才拿到录音设备，之后一块 20ms。第二块送晚了也不能打断采样时钟。
+        val first = send(now + 10 + 3_200 + 20)
+        assertEquals((now + 10 + 3_200) * 90 and 0xFFFF_FFFFL, first)
+        assertEquals(first + 1_800, send(now + 3_500))
+        session.close()
+    }
+
+    @Test
     fun timestampsFollowThePhoneClockAfterTimeSync() {
         val recorder = MicRecorder()
         val session = session(recorder)
@@ -287,6 +300,11 @@ class MicSessionTest {
 
     // ---------------- 设参、拆除、替换、断开 ----------------
 
+    private fun parameterUpdate(cseq: Int, parameters: String) = phone.encryptedText(
+        "SET_PARAMETER * DMSDP/1.0\r\nCSeq: $cseq\r\nServiceID: mic1\r\nServiceType: 2\r\nDataSessionID: -42\r\n" +
+            "AudioParameter: $parameters\r\n\r\n",
+    )
+
     @Test
     fun audioParameterChangeIsAnsweredAndRestartsTheFormat() {
         val recorder = MicRecorder()
@@ -294,10 +312,7 @@ class MicSessionTest {
         val before = openMic(session.sendMicAudio(ByteArray(640), 0, 640, now).sends(DmsdpChannel.MIC).single())
         val change = session.feed(
             DmsdpChannel.CONTROL,
-            phone.encryptedText(
-                "SET_PARAMETER * DMSDP/1.0\r\nCSeq: 12\r\nServiceID: mic1\r\nServiceType: 2\r\nDataSessionID: -42\r\n" +
-                    "AudioParameter: SampleRate=48000;Format=16;ChannelNum=1;Codec=1\r\n\r\n",
-            ),
+            parameterUpdate(12, "SampleRate=48000;Format=16;ChannelNum=1;Codec=1"),
             now,
         )
         assertEquals(
@@ -307,6 +322,43 @@ class MicSessionTest {
         assertEquals(48_000, recorder.only<MicEvent.ParametersChanged>().parameters.sampleRate)
         val after = openMic(session.sendMicAudio(ByteArray(1920), 0, 1920, now).sends(DmsdpChannel.MIC).last())
         assertEquals(timestamp(before) + 1800, timestamp(after), "新参数从原来的时间戳接着数")
+    }
+
+    @Test
+    fun partialUpdatesPreserveTheNegotiatedMicFormat() {
+        val recorder = MicRecorder()
+        val session = streaming(recorder)
+        for ((i, value) in listOf("SampleRate=16000", "Codec=1", "Volume=50", "SampleRate=x;ChannelNum=2").withIndex()) {
+            val response = session.feed(DmsdpChannel.CONTROL, parameterUpdate(10 + i, value), now)
+            assertTrue(texts(response).single().startsWith("DMSDP/1.0 200 OK"))
+        }
+        assertTrue(recorder.events.none { it is MicEvent.ParametersChanged }, "相同、无关或非法参数不重启采集")
+
+        session.feed(DmsdpChannel.CONTROL, parameterUpdate(14, "SampleRate=48000"), now)
+        val changed = recorder.only<MicEvent.ParametersChanged>().parameters
+        assertEquals(48_000, changed.sampleRate)
+        assertEquals(1, changed.channels)
+        assertEquals(MicCodec.PCM, changed.codec, "增量更新不重新推断编码")
+    }
+
+    @Test
+    fun repeatedTriggerUpdatesTheActiveMicWithoutReopeningTheConnection() {
+        val recorder = MicRecorder()
+        val session = streaming(recorder)
+        val before = openMic(session.sendMicAudio(ByteArray(640), 0, 640, now).sends(DmsdpChannel.MIC).single())
+        val format = "SampleRate=48000;Format=16;ChannelNum=2"
+        for ((i, value) in listOf(format, format, "Codec=9").withIndex()) {
+            val response = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = (10 + i).toString(), para = value), now)
+            assertTrue(texts(response).single().startsWith("DMSDP/1.0 200 OK"))
+            assertTrue(response.none { it is DmsdpAction.OpenMicListener || it is DmsdpAction.CloseMicTransport })
+        }
+        val changed = recorder.only<MicEvent.ParametersChanged>().parameters
+        assertEquals(48_000, changed.sampleRate)
+        assertEquals(2, changed.channels)
+        assertEquals(MicCodec.AAC, changed.codec, "完整参数未带 Codec 时照常推断")
+        val after = openMic(session.sendMicAudio(ByteArray(200), 0, 200, now).sends(DmsdpChannel.MIC).single())
+        assertEquals(96, after[1].toInt() and 0x7F)
+        assertEquals(timestamp(before) + 1800, timestamp(after))
     }
 
     @Test

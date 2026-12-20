@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.AppIntents
 import io.github.gcbond.openhc.IdentityLoader
 import io.github.gcbond.openhc.audio.AudioOutput
+import io.github.gcbond.openhc.audio.MicAvailability
 import io.github.gcbond.openhc.audio.MicInput
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.core.common.identity.IdentityAssets
@@ -336,9 +337,12 @@ class ConnectionController(context: Context) {
         } catch (e: IOException) {
             return block(Notice.StartFailed("找不到能用的端口：${e.message}"))
         }
-        val audio = AudioPreferences(app).toSettings()
+        val audioPrefs = AudioPreferences(app)
+        val audio = audioPrefs.toSettings()
         val micGranted = MicPermission.granted(app)
-        val mic = AudioPreferences(app).micSettings(micGranted)
+        val micBusy = audioPrefs.micEnabled && micGranted && MicAvailability.occupied(app)
+        // 麦克风能力在连接时协商。独占录音的旧系统上若已有应用在采集，本次让手机保留自己的麦克风。
+        val mic = if (micBusy) null else audioPrefs.micSettings(micGranted)
         val config = try {
             ReceiverConfig(
                 identity = identity,
@@ -374,7 +378,12 @@ class ConnectionController(context: Context) {
         Log.i(
             TAG,
             "第 ${current.id} 次连接的车机麦克风：" +
-                (mic?.toString() ?: if (micGranted) "关（设置里关了，不声明麦克风）" else "不声明（没有录音权限）"),
+                when {
+                    mic != null -> mic.toString()
+                    micBusy -> "已有录音占用，本次不声明车机麦克风，使用手机收音"
+                    !micGranted -> "不声明（没有录音权限）"
+                    else -> "关（设置里关了，不声明麦克风）"
+                },
         )
         apply(ConnectionSignal.AttemptStarted(current.id))
         current.runner.start()
@@ -427,9 +436,9 @@ class ConnectionController(context: Context) {
         )
 
         init {
-            mic.attach { bytes, done ->
+            mic.attach { take ->
                 runner.submit { now ->
-                    done()
+                    val bytes = take() ?: return@submit emptyList()
                     session.sendMicAudio(bytes, 0, bytes.size, now)
                 }
             }

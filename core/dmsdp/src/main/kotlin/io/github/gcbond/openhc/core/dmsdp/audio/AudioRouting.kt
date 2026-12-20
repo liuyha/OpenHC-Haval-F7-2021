@@ -17,6 +17,9 @@ object AudioBus {
     /** 多音频总线下导航语音单独走的路号（只在播报时有包）。 */
     const val SPLIT = 0
 
+    /** F7 上小艺的提示音和答复：包尾 512，SSRC 17896 去掉标志位后也是 1000 + 512。 */
+    const val VOICE = 512
+
     private const val BASE = 1000L
     private const val MAX_BUS = 63
 
@@ -43,7 +46,11 @@ object AudioBus {
         if (trailerBus < 0) keyOf(ssrc) else (BASE + trailerBus) and KEY_MASK
 
     /** [lane] 对应的路号：编号减 1000，不在约定范围时为 [UNKNOWN]。 */
-    fun ofLane(lane: Long): Int = if (lane in BASE..BASE + MAX_BUS) (lane - BASE).toInt() else UNKNOWN
+    fun ofLane(lane: Long): Int = when (lane) {
+        BASE + VOICE -> VOICE
+        in BASE..BASE + MAX_BUS -> (lane - BASE).toInt()
+        else -> UNKNOWN
+    }
 
     /** [lane] 的日志说法，例如「第 3 路」「源 836」。 */
     fun laneLabel(lane: Long): String = if (ofLane(lane) == UNKNOWN) "源 $lane" else "第 ${lane - BASE} 路"
@@ -68,7 +75,7 @@ object AudioBus {
  * - **分流之后**：第 8 路是媒体；第 0 路跟最近一条「要焦点」的分流消息的用途走（导航 → 导航，提示音、语音助手等
  *   → 提示与语音，通话 → 通话；媒体用途的那条说的是音乐那一路，不改第 0 路），还没收到时按导航。
  *   放弃焦点的消息不改第 0 路的去向：播报的尾巴可能晚于这条消息才到。
- *   其他路号（没见过）当媒体，宁可不分开，也不往导航声道里放音乐。
+ *   第 512 路单独放提示与语音，其他路号当媒体。
  * - 车机没声明多音频总线（[multiBus] 为 false）时一律当媒体，不看上面这些依据。
  *
  * SSRC 高 16 位带了用途时（[AudioBus.usageOf]）先看用途：通话、铃声一律放到各自的通道（回声消除要拿通话那一路当参考，
@@ -82,6 +89,21 @@ internal class AudioRouter(private val multiBus: Boolean = true) {
     /** 第 0 路现在放到哪个通道。 */
     var splitRoute = AudioRoute.NAVIGATION
         private set
+
+    /**
+     * 分流后小艺仍会发老式的 type 2、用途 13，不能把这条短暂请求算成音乐重新要焦点。
+     * 混音手机的导航等走媒体，但单独放弃这些用途不能带走媒体焦点。null 表示不操作单路焦点。
+     */
+    fun focusRoute(message: PhoneAudioFocus): AudioRoute? {
+        val route = message.route
+        return when {
+            message.split -> route
+            route == AudioRoute.CALL || route == AudioRoute.RINGTONE -> route
+            splitting && route == AudioRoute.VOICE -> route
+            message.action == PhoneAudioFocus.Action.ABANDON && route != null && route != AudioRoute.MEDIA -> null
+            else -> AudioRoute.MEDIA
+        }
+    }
 
     /** 收到一条手机焦点消息；状态变了返回一句说明（给日志），没变返回 null。 */
     fun onFocus(message: PhoneAudioFocus): String? {
@@ -119,6 +141,7 @@ internal class AudioRouter(private val multiBus: Boolean = true) {
         return when {
             !multiBus || !splitting -> AudioRoute.MEDIA
             bus == AudioBus.SPLIT -> splitRoute
+            bus == AudioBus.VOICE -> AudioRoute.VOICE
             else -> AudioRoute.MEDIA
         }
     }

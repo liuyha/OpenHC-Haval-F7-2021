@@ -147,6 +147,111 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun repeatedDirectionsDoNotCompeteWithPlayingMusicForFocus() {
+        for (systemDucks in listOf(true, false)) {
+            val policy = AudioFocusPolicy(systemDucks)
+            policy.granted(policy.phoneRequested(media, 0), 0)
+            policy.soundStarted(media, 10)
+            // 手机会先放弃媒体，再让导航播报，期间媒体可能短暂放空。
+            for (i in 1..100) {
+                val time = i * 10_000L
+                assertTrue(policy.phoneAbandoned(media, time).isEmpty())
+                assertTrue(policy.phoneRequested(nav, time + 1, if (i % 2 == 0) Gain.GAIN else Gain.TRANSIENT_MAY_DUCK).isEmpty())
+                assertTrue(policy.soundStarted(nav, time + 10).isEmpty())
+                assertTrue(policy.soundStopped(media, time + 2_000).isEmpty())
+                assertTrue(policy.holds(media))
+                assertTrue(policy.soundStopped(nav, time + 3_000).isEmpty())
+                assertTrue(policy.phoneAbandoned(nav, time + 3_050).isEmpty())
+                assertTrue(policy.onTick(time + 3_500).isEmpty())
+                assertTrue(policy.soundStarted(media, time + 3_800).isEmpty())
+                assertTrue(policy.phoneRequested(media, time + 4_000).isEmpty())
+                assertTrue(policy.holds(media))
+                assertTrue(!policy.holds(nav))
+            }
+            assertEquals(listOf(Command.Abandon(media)), policy.releaseAll())
+        }
+    }
+
+    @Test
+    fun musicCanRunDryJustBeforeTheNavigationRequest() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 10)
+        policy.phoneAbandoned(media, 100)
+        policy.soundStopped(media, 101)
+        assertTrue(policy.phoneRequested(nav, 102).isEmpty())
+        policy.soundStarted(nav, 200)
+        assertTrue(policy.onTick(2_000).isEmpty())
+        assertTrue(policy.holds(media))
+        policy.soundStarted(media, 2_500)
+        assertEquals(listOf(Command.Abandon(media)), policy.dataSessionEnded())
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun navigationMessagesAloneDoNotKeepSilentMediaFocusForever() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.soundStarted(media, 0), 0)
+        policy.phoneRequested(nav, 10)
+        policy.soundStarted(nav, 20)
+        policy.soundStopped(media, 50)
+        policy.phoneAbandoned(nav, 60)
+        policy.soundStopped(nav, 100)
+        policy.onTick(600)
+        assertEquals(listOf(Command.Abandon(media)), policy.onTick(600 + AudioFocusPolicy.MEDIA_IDLE_MILLIS))
+    }
+
+    @Test
+    fun abandonedNavigationDoesNotUnmuteDuringAnExternalInterruption() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(media, 0), 0)
+        policy.soundStarted(nav, 50)
+        policy.focusChanged(media, Change.LOSS_TRANSIENT, 100)
+        policy.phoneAbandoned(nav, 200)
+        assertTrue(policy.onTick(4_000).isEmpty())
+        assertTrue(policy.holds(nav))
+        assertTrue(Command.Volume(nav, Level.NORMAL) in policy.focusChanged(media, Change.GAIN, 5_000))
+        assertTrue(!policy.holds(nav))
+    }
+
+    @Test
+    fun externalInterruptionStillPausesAndRestoresBothSharedTracks() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.soundStarted(media, 0), 0)
+        assertTrue(policy.soundStarted(nav, 100).isEmpty())
+        assertEquals(
+            listOf(Command.Volume(media, Level.MUTED), Command.Volume(nav, Level.MUTED), Command.NotifyPhone(PhoneChange.LOST_TRANSIENT)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT, 200),
+        )
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.Volume(nav, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.focusChanged(media, Change.GAIN, 500),
+        )
+        assertEquals(
+            listOf(Command.Volume(media, Level.MUTED), Command.Volume(nav, Level.MUTED), Command.Abandon(media), Command.NotifyPhone(PhoneChange.LOST)),
+            policy.focusChanged(media, Change.LOSS, 1_000),
+        )
+        assertTrue(!policy.holds(media) && !policy.holds(nav))
+        assertTrue(policy.onTick(60_000).isEmpty())
+    }
+
+    @Test
+    fun sharingEndsWhenBothTracksAreQuietAndNavigationCanPlayAloneAgain() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 5)
+        policy.soundStarted(nav, 10)
+        policy.phoneAbandonedAll(100)
+        policy.soundStopped(media, 110)
+        assertTrue(policy.onTick(2_000).isEmpty())
+        policy.soundStopped(nav, 3_000)
+        assertTrue(policy.onTick(3_500).isEmpty())
+        assertEquals(5_000L, policy.nextDeadlineMillis)
+        assertEquals(listOf(Command.Abandon(media)), policy.onTick(5_000))
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), policy.soundStarted(nav, 6_000))
+    }
+
+    @Test
     fun ourOwnNavigationDoesNotCountAsLosingTheMediaFocus() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(media, 0), 0)
@@ -448,6 +553,82 @@ class AudioFocusPolicyTest {
         policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 10), 10)
         assertEquals(listOf<Command>(Command.Abandon(media)), policy.dataSessionEnded(), "媒体放掉、仍然静音；通话焦点留着")
         assertEquals(listOf(Command.Volume(media, Level.NORMAL), Command.Abandon(call)), policy.releaseAll(), "连接结束才全部放掉")
+    }
+
+    @Test
+    fun assistantKeepsPlayingMusicFocusThroughListeningAndTheFinalPrompt() {
+        val voice = AudioUsage.ASSISTANT
+        for (systemDucks in listOf(true, false)) {
+            val policy = AudioFocusPolicy(systemDucks)
+            policy.granted(policy.phoneRequested(media, 0), 0)
+            policy.soundStarted(media, 10)
+            // 按 F7 日志顺序重放。语音提示先到，随后音乐断流、手机放弃焦点，最后才报助手在用。
+            assertEquals(emptyList(), policy.phoneRequested(voice, 1_149, Gain.TRANSIENT))
+            assertTrue(policy.soundStarted(voice, 1_224).isEmpty())
+            assertTrue(policy.soundStopped(media, 1_261).isEmpty())
+            assertTrue(policy.phoneAbandoned(media, 1_527).isEmpty())
+            assertEquals(listOf(Command.Volume(media, Level.DUCKED)), policy.assistantStateChanged(true, 1_647))
+            assertTrue(policy.soundStopped(voice, 4_771).isEmpty())
+            assertTrue(policy.onTick(5_271).isEmpty())
+            assertTrue(policy.onTick(12_300).isEmpty())
+            assertTrue(policy.holds(media))
+            // 收音中间几秒没有任何声音，结束提示也不能重新抢一次焦点。
+            assertTrue(policy.phoneRequested(voice, 12_358, Gain.TRANSIENT).isEmpty())
+            assertTrue(policy.soundStarted(voice, 12_463).isEmpty())
+            assertTrue(policy.phoneAbandoned(media, 13_854).isEmpty())
+            assertEquals(listOf(Command.Volume(media, Level.NORMAL)), policy.assistantStateChanged(false, 13_882))
+            assertTrue(policy.phoneRequested(media, 13_919).isEmpty())
+            assertTrue(policy.soundStarted(media, 13_999).isEmpty())
+            assertTrue(policy.soundStopped(voice, 14_026).isEmpty())
+            assertTrue(policy.onTick(14_526).isEmpty())
+            // 手动点播放、缓冲短暂放空，不发暂停、不再申请媒体焦点。
+            assertTrue(policy.soundStopped(media, 18_883).isEmpty())
+            assertTrue(policy.phoneRequested(media, 19_545).isEmpty())
+            assertTrue(policy.soundStarted(media, 19_629).isEmpty())
+            assertTrue(policy.onTick(60_000).isEmpty())
+            assertTrue(policy.holds(media))
+            assertNull(policy.nextDeadlineMillis)
+            assertEquals(listOf(Command.Abandon(media)), policy.releaseAll())
+        }
+    }
+
+    @Test
+    fun assistantFinishingOrTimingOutGivesMusicOneGracePeriodWithoutForcingPlay() {
+        for (timeout in listOf(true, false)) {
+            val policy = AudioFocusPolicy(true)
+            policy.granted(policy.phoneRequested(media, 0), 0)
+            policy.soundStarted(media, 1)
+            policy.soundStopped(media, 100)
+            policy.phoneAbandoned(media, 200)
+            policy.assistantStateChanged(true, 300)
+            val expiry = 300 + AudioFocusPolicy.ASSISTANT_STATE_MAX_MILLIS
+            assertEquals(expiry, policy.nextDeadlineMillis)
+            val end = if (timeout) expiry else 10_000L
+            assertTrue(policy.onTick(end - 1).isEmpty())
+            val commands = if (timeout) policy.onTick(end) else policy.assistantStateChanged(false, end)
+            assertEquals(listOf(Command.Volume(media, Level.NORMAL)), commands)
+            assertEquals(end + AudioFocusPolicy.MEDIA_RELEASE_MILLIS, policy.nextDeadlineMillis)
+            assertEquals(listOf(Command.Abandon(media)), policy.onTick(end + AudioFocusPolicy.MEDIA_RELEASE_MILLIS))
+            assertNull(policy.nextDeadlineMillis)
+        }
+    }
+
+    @Test
+    fun realFocusLossDuringAssistantStillPausesAndRestoresBothTracks() {
+        val voice = AudioUsage.ASSISTANT
+        val policy = AudioFocusPolicy(true)
+        policy.granted(policy.soundStarted(media, 0), 0)
+        policy.soundStarted(voice, 100)
+        policy.assistantStateChanged(true, 150)
+        assertEquals(
+            listOf(Command.Volume(media, Level.MUTED), Command.Volume(voice, Level.MUTED), Command.NotifyPhone(PhoneChange.LOST_TRANSIENT)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT, 200),
+        )
+        assertTrue(policy.assistantStateChanged(false, 2_000).isEmpty())
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.Volume(voice, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.focusChanged(media, Change.GAIN, 2_100),
+        )
     }
 
     @Test

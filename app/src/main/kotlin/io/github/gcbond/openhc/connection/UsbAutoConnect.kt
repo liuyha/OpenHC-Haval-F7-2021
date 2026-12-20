@@ -7,7 +7,7 @@ import io.github.gcbond.openhc.MainActivity
 import io.github.gcbond.openhc.platform.log.Log
 
 /**
- * 设置「插线时不再弹窗」（含插线就连），默认关。开关的状态就是清单里 USB 设备过滤器别名的启用状态，不另存。
+ * 设置「插线时不再弹窗」（含插线就连），默认开。开关的状态就是清单里 USB 设备过滤器别名的启用状态，不另存。
  *
  * 安卓的 USB 授权按设备实例记：手机收到 carInfo 后重新枚举成 USB 网卡，算另一台设备，所以每次连接要授权两次，
  * 而且授权只在这次插入内有效。只有应用在清单里给这种设备声明了 `USB_DEVICE_ATTACHED` 过滤器（组件启用着），
@@ -23,18 +23,20 @@ import io.github.gcbond.openhc.platform.log.Log
 internal object UsbAutoConnect {
 
     fun isEnabled(context: Context): Boolean = try {
-        context.packageManager.getComponentEnabledSetting(component(context)) ==
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        when (context.packageManager.getComponentEnabledSetting(component(context))) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            else -> false
+        }
     } catch (e: RuntimeException) {
         false
     }
 
-    /** 关 = 回到清单里的默认（停用）。立即生效，不用重开应用。 */
+    /** 开时恢复清单默认值，关时显式停用，保留用户的选择。 */
     fun setEnabled(context: Context, enabled: Boolean) {
         val state = if (enabled) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        } else {
             PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
         try {
             context.packageManager.setComponentEnabledSetting(component(context), state, PackageManager.DONT_KILL_APP)

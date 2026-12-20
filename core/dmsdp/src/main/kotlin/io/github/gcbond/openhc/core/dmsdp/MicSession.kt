@@ -53,6 +53,8 @@ internal class MicSession(
         var connected = false
         val packetizer = MicPacketizer(cipher, random)
 
+        var connectedAtMillis = 0L
+
         /** 时间戳起点（90kHz）和从起点算起送出的采样数。 */
         var timestampBase = 0L
         var samples = 0L
@@ -112,6 +114,7 @@ internal class MicSession(
         if (stream.state != State.LISTENING) note(stream.parameters, "手机在回 200 之前就连上了麦克风数据端口")
         stream.state = State.STREAMING
         stream.connected = true
+        stream.connectedAtMillis = nowMillis
         // 时间戳尽量落在手机的时钟上（与发送方的做法一致）；手机还没做时间同步时用本机时钟。
         val startUs = phoneClockUs(nowMillis) ?: (nowMillis * 1000)
         stream.timestampBase = startUs * 9 / 100
@@ -139,7 +142,7 @@ internal class MicSession(
      * 送一块声音：PCM 时是 16 位小端交错样本（长度按采样帧取整，超过一块的上限就分几块）；AAC 时是一个带 ADTS 头的帧。
      * 连接还没建立时丢掉、计数。
      */
-    fun sendAudio(data: ByteArray, offset: Int, length: Int, out: DmsdpSession.Outputs) = using(out) {
+    fun sendAudio(data: ByteArray, offset: Int, length: Int, nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         val stream = current ?: return@using
         if (!stream.connected) {
             stream.dropped++
@@ -150,6 +153,8 @@ internal class MicSession(
             MicCodec.PCM -> {
                 val frameBytes = parameters.frameBytes
                 val usable = length - length % frameBytes
+                if (usable == 0) return@using
+                alignFirstSample(stream, nowMillis, usable / frameBytes)
                 val chunk = MicPacketizer.MAX_PCM_BUFFER - MicPacketizer.MAX_PCM_BUFFER % frameBytes
                 var at = 0
                 while (at < usable) {
@@ -170,6 +175,7 @@ internal class MicSession(
                     }
                     return@using
                 }
+                alignFirstSample(stream, nowMillis, AAC_FRAME_SAMPLES)
                 out.send(DmsdpChannel.MIC, stream.packetizer.aac(data, offset, length, stream.timestamp))
                 advance(stream, AAC_FRAME_SAMPLES)
             }
@@ -215,6 +221,8 @@ internal class MicSession(
         reply(sessionId, cseq)
         val active = current
         if (active != null && active.parameters.dataSessionId == sessionId) {
+            // 唤醒和后续识别可能复用同一条连接，只更新手机重新指定的格式。
+            message.header(PARA_AUDIO)?.let { updateParameters(active, it) }
             if (active.state == State.NEGOTIATING) {
                 note(active.parameters, "手机重复触发同一个麦克风会话，已回 200，重发能力协商")
                 sendOptions(active)
@@ -223,8 +231,8 @@ internal class MicSession(
             }
             return
         }
-        if (active != null) end(active, MicEndReason.REPLACED)
         val parameters = parse(sessionId, message.header(PARA_AUDIO)) ?: return
+        if (active != null) end(active, MicEndReason.REPLACED)
         val stream = Stream(parameters)
         current = stream
         emit(MicEvent.Requested(parameters))
@@ -285,11 +293,12 @@ internal class MicSession(
             note(null, "手机给不是当前的麦克风会话设参，已回 200")
             return
         }
-        val updated = parse(sessionId, message.header(AUDIO_PARAMETER)) ?: return
-        if (updated.sameFormat(active.parameters)) {
-            note(active.parameters, "手机重发了相同的麦克风参数，已回 200")
-            return
-        }
+        message.header(AUDIO_PARAMETER)?.let { updateParameters(active, it) }
+    }
+
+    private fun updateParameters(active: Stream, text: String) {
+        val updated = parse(active.parameters.dataSessionId, text, active.parameters) ?: return
+        if (updated.sameFormat(active.parameters)) return
         // 新参数从当前时间戳接着往下数。
         active.timestampBase = active.timestamp
         active.samples = 0
@@ -325,6 +334,14 @@ internal class MicSession(
         port,
     )
 
+    /** 端口连上后可能等了几秒才开成录音。首块按采样起点对时，之后只按采样数走，不引入送包抖动。 */
+    private fun alignFirstSample(stream: Stream, nowMillis: Long, frames: Int) {
+        if (stream.packetizer.packets != 0L) return
+        val elapsed = (nowMillis - stream.connectedAtMillis) * (RTP_CLOCK / 1_000)
+        val duration = frames * RTP_CLOCK / stream.parameters.sampleRate
+        stream.timestampBase += (elapsed - duration).coerceAtLeast(0L)
+    }
+
     private fun advance(stream: Stream, frames: Int) {
         stream.samples += frames
         stream.totalMillis += frames * 1000L / stream.parameters.sampleRate
@@ -349,8 +366,8 @@ internal class MicSession(
 
     // ---------------- 工具 ----------------
 
-    private fun parse(sessionId: String, text: String?): MicParameters? {
-        val parameters = parseParameters(sessionId, text ?: "")
+    private fun parse(sessionId: String, text: String?, previous: MicParameters? = null): MicParameters? {
+        val parameters = parseParameters(sessionId, text ?: "", previous)
         if (parameters == null) {
             note(null, "手机要的麦克风参数不支持（${text?.take(MAX_PARAMETER_CHARS)}），只支持 16 位单/双声道")
         }
@@ -523,25 +540,29 @@ internal class MicSession(
         /**
          * `SampleRate=..;Format=..;ChannelNum=..;Codec=..`（分号或逗号分隔、名字不分大小写）。缺采样率按 48000、
          * 缺声道按 2、缺位深按 16；缺编码号时照手机的规则推断（比特率不超过 520000 用 PCM，否则 AAC）。
-         * 只支持 16 位、1～2 声道、8000～48000Hz，其他返回 null。
+         * 同一会话内的增量更新沿用 [previous] 未改的字段，完整采样参数没写编码号时仍按比特率推断。
+         * 只支持 16 位、1～2 声道、8000～48000Hz，显式给出的参数不合法时整次更新无效。
          */
-        fun parseParameters(sessionId: String, text: String): MicParameters? {
+        fun parseParameters(sessionId: String, text: String, previous: MicParameters? = null): MicParameters? {
             val values = HashMap<String, String>()
             for (part in text.split(';', ',')) {
                 val eq = part.indexOf('=')
                 if (eq > 0) values[part.substring(0, eq).trim().lowercase()] = part.substring(eq + 1).trim()
             }
-            fun number(name: String): Int? = values[name]?.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
-            val sampleRate = number("samplerate") ?: DEFAULT_SAMPLE_RATE
-            val channels = number("channelnum") ?: DEFAULT_CHANNELS
-            val bits = number("format") ?: DEFAULT_BITS
+            fun number(name: String, fallback: Int? = null): Int? {
+                val value = values[name] ?: return fallback
+                return value.takeIf { it.length in 1..6 && isAsciiDecimal(it) }?.toInt()
+            }
+            val sampleRate = number("samplerate", previous?.sampleRate ?: DEFAULT_SAMPLE_RATE) ?: return null
+            val channels = number("channelnum", previous?.channels ?: DEFAULT_CHANNELS) ?: return null
+            val bits = number("format", previous?.bitsPerSample ?: DEFAULT_BITS) ?: return null
             if (sampleRate !in 8_000..48_000 || channels !in 1..2 || bits != DEFAULT_BITS) return null
-            val codec = if (values.containsKey("codec")) {
-                MicCodec.fromPara(number("codec") ?: return null) ?: return null
-            } else if (sampleRate.toLong() * channels * bits <= PCM_BITRATE_LIMIT) {
-                MicCodec.PCM
-            } else {
-                MicCodec.AAC
+            val complete = "samplerate" in values && "channelnum" in values && "format" in values
+            val codec = when {
+                "codec" in values -> MicCodec.fromPara(number("codec") ?: return null) ?: return null
+                previous != null && !complete -> previous.codec
+                sampleRate.toLong() * channels * bits <= PCM_BITRATE_LIMIT -> MicCodec.PCM
+                else -> MicCodec.AAC
             }
             return MicParameters(sessionId, sampleRate, channels, bits, codec, text.take(MAX_PARAMETER_CHARS))
         }

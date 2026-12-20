@@ -11,7 +11,7 @@ package io.github.gcbond.openhc.platform.media
  * | 通话、铃声 | 短暂 | 同上；另外手机报来电 / 通话中时（[callStateChanged]）也申请，挂断前一直拿着 | 同上（挂断之后） |
  *
  * 来电、通话中：媒体在本地静音（不告诉手机，手机自己会处理它的音乐），挂断后恢复。语音助手在用（[assistantStateChanged]）：
- * 媒体在本地压低，空闲后恢复；手机没报空闲时 [ASSISTANT_STATE_MAX_MILLIS] 后自己恢复。
+ * 媒体在本地压低，收音期间保留已有的长期媒体焦点，空闲后恢复；手机没报空闲时 [ASSISTANT_STATE_MAX_MILLIS] 后自己恢复。
  *
  * 手机要焦点时带着它要的类型（[phoneRequested] 的 gain），照它申请：不分流的手机播报导航时只发「短暂、压低别人」，
  * 不能因此长期拿走车机收音机的焦点。已经拿着时只往更强的升级（短暂 → 长期），不往下降。
@@ -29,7 +29,9 @@ package io.github.gcbond.openhc.platform.media
  *   拿回焦点：恢复音量，之前告诉过手机暂停或压低的，告诉它接着放（[PhoneChange.GAINED]）。
  * - **导航等短暂的几路**：失去时静音、拿回来恢复，不告诉手机（它们本来就短，手机那边也只按媒体处理）。
  * - 申请被拒绝或要等（例如车机正在通话）：这一路先静音；媒体还会告诉手机暂停，拿到焦点时再告诉它接着放。
- * - **我们自己的几路互相之间**：每个用途各是系统里一个焦点客户端，我们申请一个用途时，正拿着焦点的另几个用途会各收到一次
+ * - **导航和语音插播**：已有长期媒体焦点并且音乐正在播放时，导航和提示与语音共用媒体焦点，仍走独立音轨。
+ *   音乐暂时断流也等播报、收音结束再计算媒体放弃的宽限期。系统抢走媒体焦点时，共用的各路一起按系统要求调节音量。
+ * - **其他独立申请的用途之间**：每个用途各是系统里一个焦点客户端，我们申请一个用途时，正拿着焦点的另几个用途会各收到一次
  *   变化（申请长期 → 长期失去，短暂 → 暂时失去，短暂并压低别人 → 暂时可压低）。申请时按类型给它们各记一笔，收到对应的
  *   变化就不理会（例如来电后铃声那一路出声，通话不能因此被静音；播报中开始放歌，播报不能因此被掐掉）；申请被拒绝时撤掉。
  *
@@ -108,6 +110,9 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         IDLE,
         HELD,
 
+        /** 导航或提示与语音沿用音乐的长期焦点，不另向系统申请或放弃。 */
+        SHARED,
+
         /** 申请结果是「要等」，等系统给焦点。 */
         DELAYED,
         LOST_TRANSIENT,
@@ -117,7 +122,8 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
         LOST,
         ;
 
-        val active: Boolean get() = this == HELD || this == DELAYED || this == LOST_TRANSIENT || this == DUCKED
+        val ownRequest: Boolean get() = this == HELD || this == DELAYED || this == LOST_TRANSIENT || this == DUCKED
+        val active: Boolean get() = ownRequest || this == SHARED
     }
 
     private class Slot(val usage: AudioUsage) {
@@ -269,7 +275,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     fun focusChanged(usage: AudioUsage, change: Change, nowMillis: Long): List<Command> {
         val slot = slot(usage)
         val out = ArrayList<Command>(3)
-        if (!slot.state.active || consumeSelfChange(slot, change)) return out
+        if (!slot.state.ownRequest || consumeSelfChange(slot, change)) return out
         val media = usage == AudioUsage.MEDIA
         when (change) {
             Change.GAIN -> {
@@ -326,7 +332,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     /** 手机报语音助手状态：在用时媒体在本地压低，空闲后恢复。不申请焦点（助手出声时那一路自己会申请）。 */
     fun assistantStateChanged(active: Boolean, nowMillis: Long): List<Command> {
         val out = ArrayList<Command>(1)
-        assistantUntil = if (active) nowMillis + ASSISTANT_STATE_MAX_MILLIS else null
+        if (active) assistantUntil = nowMillis + ASSISTANT_STATE_MAX_MILLIS else endAssistant(nowMillis)
         applyAll(out)
         update(nowMillis, out)
         return out
@@ -362,7 +368,7 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
             slot.sounding = 0
             slot.soundStoppedAt = null
             if (slot.pinned && keepCall) continue
-            if (slot.state.active) out += Command.Abandon(slot.usage)
+            if (slot.state.ownRequest) out += Command.Abandon(slot.usage)
             slot.state = State.IDLE
             slot.gain = null
             slot.pinned = false
@@ -382,27 +388,56 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun slot(usage: AudioUsage): Slot = slots.getValue(usage)
 
     private fun request(slot: Slot, gain: Gain, nowMillis: Long, out: MutableList<Command>) {
-        expectSelfChanges(slot, gain, +1)
-        slot.state = State.HELD
-        slot.gain = gain
         slot.requestedAt = nowMillis
         // 之前（例如手机「全部放弃」时这一路还空着）留下的放弃时间不算这次申请的。
         slot.phoneAbandonedAt = null
+        val media = slot(AudioUsage.MEDIA)
+        // 放空和插播申请来自两个线程。小艺在听指令时也没有音乐包，最后一句答复仍沿用原焦点。
+        val recentlyPlaying = media.soundStoppedAt?.let { nowMillis - it < MEDIA_RELEASE_MILLIS } == true
+        val prompt = slot.usage == AudioUsage.NAVIGATION || slot.usage == AudioUsage.ASSISTANT
+        if (prompt && !slot.state.active && media.state == State.HELD && media.gain == Gain.GAIN &&
+            (media.sounding > 0 || recentlyPlaying || (slot.usage == AudioUsage.ASSISTANT && assistantUntil != null))
+        ) {
+            slot.state = State.SHARED
+            slot.gain = null
+            setLevel(slot, media.focusLevel, out)
+            return
+        }
+        expectSelfChanges(slot, gain, +1)
+        slot.state = State.HELD
+        slot.gain = gain
         out += Command.Request(slot.usage, gain)
+    }
+
+    private fun endAssistant(nowMillis: Long) {
+        if (assistantUntil == null) return
+        assistantUntil = null
+        if (slot(AudioUsage.MEDIA).gain == Gain.GAIN) restartMediaGrace(nowMillis)
+    }
+
+    /** 手机可能在插播前就放弃音乐，结束后才恢复送包。只顺延已有的释放计时，不替手机发起播放。 */
+    private fun restartMediaGrace(nowMillis: Long) {
+        val media = slot(AudioUsage.MEDIA)
+        if (media.phoneAbandonedAt != null) media.phoneAbandonedAt = nowMillis
+        if (media.soundStoppedAt != null) media.soundStoppedAt = nowMillis
     }
 
     /** 到点就放掉；语音助手过期就当空闲。 */
     private fun update(nowMillis: Long, out: MutableList<Command>) {
         assistantUntil?.let { until ->
             if (nowMillis >= until) {
-                assistantUntil = null
+                endAssistant(nowMillis)
                 applyAll(out)
             }
         }
         for (slot in slots.values) {
             val at = releaseAt(slot) ?: continue
             if (nowMillis < at) continue
-            out += Command.Abandon(slot.usage)
+            if (slot.state == State.SHARED) {
+                restartMediaGrace(nowMillis)
+            } else {
+                out += Command.Abandon(slot.usage)
+            }
             slot.state = State.IDLE
             slot.gain = null
             slot.phoneAbandonedAt = null
@@ -417,14 +452,18 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun releaseAt(slot: Slot): Long? {
         if (!slot.state.active || slot.pinned) return null
         if (slot.usage == AudioUsage.MEDIA) {
+            if (slot.gain == Gain.GAIN && assistantUntil != null) return null
+            if (slots.values.any { it.state == State.SHARED }) return null
             // 还在出声就先不放：手机播报前常先发「放弃媒体焦点」，声音其实没停，放了播报后就只剩播报那一路。
             if (slot.sounding > 0) return null
             if (slot.phoneWants) return null
             val abandoned = slot.phoneAbandonedAt
             if (abandoned != null) return abandoned + MEDIA_RELEASE_MILLIS
-            if (phoneEverSent) return null
+            // 仅导航发过焦点消息时，按出声申请的媒体仍需在空闲后释放。
             return slot.soundStoppedAt?.let { it + MEDIA_IDLE_MILLIS }
         }
+        // 外部应用仍占用焦点时，不能因插播超时就把正在播放的共享音轨单独恢复到正常音量。
+        if (slot.state == State.SHARED && slot.sounding > 0 && slot.focusLevel != Level.NORMAL) return null
         if (slot.sounding > 0) return slot.phoneAbandonedAt?.let { it + TRANSIENT_FORCE_MILLIS }
         // 声音停了就按 HOLD 放，不管手机发没发「放弃」：有的手机放完不发放弃，以前会一直拿到连接结束。
         val quietSince = slot.soundStoppedAt ?: slot.requestedAt
@@ -458,6 +497,13 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun setLevel(slot: Slot, level: Level, out: MutableList<Command>) {
         slot.focusLevel = level
         apply(slot, out)
+        if (slot.usage == AudioUsage.MEDIA) {
+            for (shared in slots.values) {
+                if (shared.state != State.SHARED) continue
+                if (slot.state == State.LOST) shared.state = State.LOST
+                setLevel(shared, level, out)
+            }
+        }
     }
 
     /** 焦点、通话、语音助手合起来，取最低的那一档；变了才下发。 */

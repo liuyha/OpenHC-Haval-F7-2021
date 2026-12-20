@@ -76,7 +76,9 @@ internal class AudioOutput(
     private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute)
 
     /** 一路声音。[sounding] 跟着播放器的「开始出声 / 放空」走，焦点按它算这个用途还在不在响。 */
-    private inner class Stream(val key: StreamKey, val usage: AudioUsage) : AudioPlayer.Listener {
+    private inner class Stream(val key: StreamKey, val usage: AudioUsage, createdAt: Long) : AudioPlayer.Listener {
+        // AudioPlayer 构造时就会启动线程，建音轨失败的回调可能早于下面的 player 赋值。
+        val recovery = PlayerRecovery(createdAt)
         lateinit var player: AudioPlayer
         var packets = 0L
 
@@ -92,7 +94,10 @@ internal class AudioOutput(
             when (event) {
                 is AudioPlayer.Event.Started, is AudioPlayer.Event.Resumed -> sound(true)
                 is AudioPlayer.Event.Starved -> sound(false)
-                is AudioPlayer.Event.Failed -> if (event.fatal) sound(false)
+                is AudioPlayer.Event.Failed -> if (event.fatal) {
+                    recovery.markFailed()
+                    sound(false)
+                }
                 else -> Unit
             }
         }
@@ -123,7 +128,7 @@ internal class AudioOutput(
         Log.i(TAG, "[$attemptId] $event")
         capture()?.onEvent(event)
         when (event) {
-            is AudioEvent.PhoneFocus -> onPhoneFocus(event.message)
+            is AudioEvent.PhoneFocus -> onPhoneFocus(event)
             is AudioEvent.PhoneCallState -> {
                 val phase = when (event.phase) {
                     PhoneCallPhase.IDLE -> AudioFocusPolicy.CallPhase.IDLE
@@ -179,8 +184,8 @@ internal class AudioOutput(
                 if (muted == 1L) Log.w(TAG, "[$attemptId] 载荷不像声音（多半还有一层没解开），静音不放；看分帧识别的日志和抓包")
                 return
             }
-            val stream = streamFor(packet, stale) ?: return
             val arrivedAt = SystemClock.elapsedRealtime()
+            val stream = streamFor(packet, arrivedAt, stale) ?: return
             if (packet.stream.dataSessionId.startsWith(AudioStreamInfo.CONTROL_SESSION_ID)) lastControlAudioAt = arrivedAt
             noteGap(stream, packet, arrivedAt)
             val target = stream.player
@@ -256,27 +261,15 @@ internal class AudioOutput(
         }
     }
 
-    /**
-     * 手机的焦点消息交给焦点控制，带着手机要的焦点类型（不分流的手机播报导航时要的是「短暂、压低别人」，
-     * 不能因此长期拿走车机收音机的焦点）。分流消息按它的用途。老式消息（type 1～5）：通话、铃声按各自的用途
-     * （它们本来就是单独一路）；别的用途手机不分流时混在媒体里，一律当媒体——只有说的确实是媒体（或用途不明）的放弃
-     * 才放媒体焦点，免得别的用途的放弃把音乐的焦点放掉。
-     */
-    private fun onPhoneFocus(message: PhoneAudioFocus) {
-        val route = message.route
-        val usage = when {
-            message.split -> route?.let { usageOf(it) } ?: return
-            route == AudioRoute.CALL || route == AudioRoute.RINGTONE -> usageOf(route)
-            else -> AudioUsage.MEDIA
-        }
+    /** 消息和音频包按同一套分流规则选通道，焦点强度仍按手机请求的类型。 */
+    private fun onPhoneFocus(event: AudioEvent.PhoneFocus) {
+        val message = event.message
         val controller = focusController() ?: return
         when (message.action) {
-            PhoneAudioFocus.Action.REQUEST ->
-                controller.phoneRequested(usage, AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
-            PhoneAudioFocus.Action.ABANDON ->
-                if (message.split || usage != AudioUsage.MEDIA || route == null || route == AudioRoute.MEDIA) {
-                    controller.phoneAbandoned(usage)
-                }
+            PhoneAudioFocus.Action.REQUEST -> event.playbackRoute?.let {
+                controller.phoneRequested(usageOf(it), AudioFocusPolicy.Gain.ofPhoneFocusType(message.focusType))
+            }
+            PhoneAudioFocus.Action.ABANDON -> event.playbackRoute?.let { controller.phoneAbandoned(usageOf(it)) }
             PhoneAudioFocus.Action.ABANDON_ALL -> controller.phoneAbandonedAll()
             PhoneAudioFocus.Action.POLICY, PhoneAudioFocus.Action.OTHER -> Unit
         }
@@ -295,18 +288,23 @@ internal class AudioOutput(
 
     /**
      * 这一路的播放器：没有就建（格式取自数据会话，编码按载荷判断）。放不了的数据会话返回 null。
-     * 编码变了的旧播放器从表里拿掉、放进 [stale]（持有 [lock] 时不关它）。
+     * 编码变了或播放线程已失败时，把旧播放器放进 [stale]（持有 [lock] 时不关它）。
+     * 失败后由新包触发重建，断流、关会话时不用安排或取消定时任务。
      */
-    private fun streamFor(packet: AudioPacket, stale: MutableList<Stream>): Stream? {
+    private fun streamFor(packet: AudioPacket, arrivedAt: Long, stale: MutableList<Stream>): Stream? {
         val info = packet.stream
         val key = StreamKey(info.dataSessionId, packet.lane, packet.route)
+        val encoding = encodingOf(packet.codec)
         streams[key]?.let { existing ->
-            if (existing.player.format.encoding == encodingOf(packet.codec)) return existing
+            when (existing.recovery.forPacket(existing.player.format.encoding == encoding, arrivedAt)) {
+                PlayerRecovery.Action.REUSE -> return existing
+                PlayerRecovery.Action.SKIP -> return null
+                PlayerRecovery.Action.REPLACE -> Unit
+            }
             streams.remove(key)
             stale += existing
         }
         if (info.dataSessionId in unsupportedSessions) return null
-        val encoding = encodingOf(packet.codec)
         if (encoding == AudioPlayer.Encoding.PCM_16 && info.bitsPerSample != 16) {
             return unsupported(info, "只支持 16 位 PCM，手机给的是 ${info.bitsPerSample} 位")
         }
@@ -316,7 +314,7 @@ internal class AudioOutput(
             return unsupported(info, e.message ?: "格式不支持")
         }
         val usage = usageOf(packet.route)
-        val stream = Stream(key, usage)
+        val stream = Stream(key, usage, arrivedAt)
         // 导航那一路按设置加增益，其余用途 gainFor 恒为 1。
         stream.player = AudioPlayer(format, stream, tuning, usage, tuning.gainFor(usage))
         volumes[usage]?.let { stream.player.setVolume(it) }

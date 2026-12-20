@@ -279,7 +279,7 @@ class DmsdpSession(
         checkRange(data, offset, length)
         if (failed || closed) return emptyList()
         val out = Outputs()
-        audioQuietly(out) { mic?.sendAudio(data, offset, length, out) }
+        audioQuietly(out) { mic?.sendAudio(data, offset, length, nowMillis, out) }
         return out.list
     }
 

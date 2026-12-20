@@ -72,6 +72,27 @@ class AudioRoutingTest {
     }
 
     @Test
+    fun assistantPromptsOnBus512StaySeparateFromMusicAndNavigation() {
+        val router = AudioRouter()
+        router.onFocus(split(3, 12))
+        router.onBus(8)
+        // F7 实车：小艺用老式焦点请求，SSRC 17896 没带用途，包尾写 512。
+        router.onFocus(focus(2, "13"))
+        val lane = AudioBus.lane(17_896, 512)
+        assertEquals(1512L, lane)
+        assertEquals(512, AudioBus.ofLane(lane))
+        assertEquals(512, AudioBus.of(17_896))
+        assertEquals(AudioRoute.VOICE, router.route(AudioBus.ofLane(lane), AudioBus.usageOf(17_896)))
+        assertEquals(AudioRoute.VOICE, router.route(512, usage = 1))
+        assertEquals(AudioRoute.CALL, router.route(512, usage = 2))
+        assertEquals(AudioRoute.MEDIA, router.route(8))
+        assertEquals(AudioRoute.NAVIGATION, router.route(0))
+        assertEquals(AudioBus.UNKNOWN, AudioBus.ofLane(1511))
+        assertEquals(AudioBus.UNKNOWN, AudioBus.ofLane(1513))
+        assertEquals(AudioRoute.MEDIA, AudioRouter(multiBus = false).route(512))
+    }
+
+    @Test
     fun withoutMultiBusEverythingStaysMedia() {
         val router = AudioRouter(multiBus = false)
         assertNull(router.onFocus(split(3, 12)))

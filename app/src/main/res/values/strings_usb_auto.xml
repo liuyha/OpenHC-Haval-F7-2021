@@ -2,6 +2,6 @@
 <resources>
     <!-- 设置页：插线时不再弹窗（含插线就连） -->
     <string name="settings_usb_auto">插线时不再弹窗</string>
-    <string name="settings_usb_auto_hint_off">首次连接时，在车机的 USB 授权弹窗中勾选「默认使用」。手机切换为 USB 网卡后，可能需要再勾选一次。</string>
+    <string name="settings_usb_auto_hint_off">关闭后，插线不会自动打开 OpenHC。请先打开应用，按系统提示授权。</string>
     <string name="settings_usb_auto_hint_on">首次授权时勾选「默认使用」，切换为 USB 网卡后可能还需勾选一次。换手机后需要重新授权。</string>
 </resources>

@@ -215,7 +215,7 @@ sealed class AudioEvent {
      * 手机的音频焦点消息（设备消息 module 4，格式见 [PhoneAudioFocus]）。手机要出声前先发「要焦点」
      * （例如 type 1、数据 `"1"`：要长期焦点放媒体），放完发「放弃焦点」；分流时导航那一路另有 type 14 的消息。
      */
-    class PhoneFocus(val message: PhoneAudioFocus) : AudioEvent() {
+    class PhoneFocus(val message: PhoneAudioFocus, val playbackRoute: AudioRoute?) : AudioEvent() {
         override fun toString() = message.toString()
     }
 

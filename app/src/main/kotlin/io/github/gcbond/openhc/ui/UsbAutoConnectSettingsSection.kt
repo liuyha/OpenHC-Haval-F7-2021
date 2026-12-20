@@ -11,7 +11,7 @@ import androidx.compose.ui.res.stringResource
 import io.github.gcbond.openhc.R
 import io.github.gcbond.openhc.connection.UsbAutoConnect
 
-/** 「USB 连接」组里的一行：插线时不再弹窗（含插线就连），默认关，立即生效。机制见 [UsbAutoConnect]。 */
+/** 「USB 连接」组里的一行：插线时不再弹窗（含插线就连），默认开，立即生效。机制见 [UsbAutoConnect]。 */
 @Composable
 internal fun UsbAutoConnectSettingsSection() {
     val context = LocalContext.current

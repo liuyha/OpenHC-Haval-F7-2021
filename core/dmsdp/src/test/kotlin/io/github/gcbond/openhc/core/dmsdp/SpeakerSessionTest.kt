@@ -542,6 +542,31 @@ class SpeakerSessionTest {
     }
 
     @Test
+    fun sameSessionIdAfterTcpDisconnectReopensTheListenerAndResumesBothBuses() {
+        val audio = AudioRecorder()
+        val session = toSetupSent(audio)
+        session.onConnected(DmsdpChannel.AUDIO, 1_300)
+        val wire = listOf(1008L, 1000L, 1008L, 1000L, 1008L).foldIndexed(ByteArray(0)) { i, bytes, ssrc ->
+            val packet = AudioSynthetic.rtp(i / 2, AudioSynthetic.pcm(i * 1024), ssrc)
+            bytes + AudioSynthetic.frame(FrameKind.CONTROL, AudioSynthetic.seal(packet, i + 1), sealed = true)
+        }
+        session.feed(DmsdpChannel.AUDIO, wire, 1_400)
+        val before = audio.routes.toList()
+        assertEquals(setOf(8 to AudioRoute.MEDIA, 0 to AudioRoute.NAVIGATION), before.toSet())
+        session.onClosed(DmsdpChannel.AUDIO, 2_000)
+
+        val retry = session.feed(DmsdpChannel.CONTROL, trigger("OPTIONS", cseq = "8"), 2_100)
+        assertTrue(text(retry[0]).startsWith("DMSDP/1.0 200 OK"))
+        assertIs<DmsdpAction.CloseAudioTransport>(retry[1])
+        assertEquals(AudioTransport.TCP, assertIs<DmsdpAction.OpenAudioListeners>(retry.last()).transport)
+        val setup = lastSetup(session.audioListenersReady(40200, 2_150))
+        assertTrue("client_port=40200--1" in setup)
+        session.onConnected(DmsdpChannel.AUDIO, 2_200)
+        session.feed(DmsdpChannel.AUDIO, wire, 2_300)
+        assertEquals(before + before, audio.routes)
+    }
+
+    @Test
     fun malformedOrUnknownTriggersGetNoReply() {
         val audio = AudioRecorder()
         val session = speakerSession(audio = audio)
@@ -567,6 +592,25 @@ class SpeakerSessionTest {
             0,
         )
         assertEquals("DMSDP/1.0 200 OK\r\nServiceID: speaker1\r\nServiceType: 3\r\nDataSessionID: 77\r\nCSeq: 11\r\n\r\n", text(update.single()))
+    }
+
+    @Test
+    fun legacyAssistantCuesFollowTheDedicatedVoiceTrackOnceSplittingIsKnown() {
+        val audio = AudioRecorder()
+        val session = speakerSession(audio = audio)
+        fun playbackRoute(type: Int, text: String): AudioRoute? {
+            session.feed(DmsdpChannel.CONTROL, focus(type, text), 0)
+            return audio.events.filterIsInstance<AudioEvent.PhoneFocus>().last().playbackRoute
+        }
+        assertEquals(AudioRoute.MEDIA, playbackRoute(2, "13"), "混音手机的提示还在媒体里")
+        assertNull(playbackRoute(5, "13"), "提示结束不带走混音手机的媒体焦点")
+        assertEquals(AudioRoute.NAVIGATION, playbackRoute(14, "{\"contentType\":1,\"focusType\":3,\"usage\":12}"))
+        assertEquals(AudioRoute.VOICE, playbackRoute(2, "13"))
+        assertEquals(AudioRoute.MEDIA, playbackRoute(5, "1"))
+        assertEquals(AudioRoute.VOICE, playbackRoute(5, "13"))
+        assertEquals(AudioRoute.MEDIA, playbackRoute(1, "1"))
+        assertEquals(AudioRoute.CALL, playbackRoute(2, "2"))
+        assertEquals(AudioRoute.RINGTONE, playbackRoute(2, "6"))
     }
 
     @Test

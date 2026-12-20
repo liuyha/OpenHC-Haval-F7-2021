@@ -62,7 +62,9 @@ type 505 `{"voiceState":N}`（0 空闲，别的值当在用），UTF-8 JSON。�
 一律放到各自的通道；是导航、提示与语音时，声明了多音频总线就放到各自的通道。其余按路号：还没看出手机在分流时全部是媒体
 （不分流的手机导航混在媒体那一路里）；看出分流（收到 type 14/16、带 multiPolicy 的 type 15、或第 8 路的包）之后，
 第 8 路是媒体，第 0 路跟最近一条「要焦点」的分流消息的用途走（导航 → 导航、提示音和语音助手等 → 提示与语音、
-通话 → 通话，还没收到时按导航），其他路号当媒体。用途不认识的按媒体放。某一路第一次出现、或换了通道时出
+通话 → 通话，还没收到时按导航），第 512 路是小艺的提示与语音，其他路号当媒体。
+分流后旧式焦点消息中的提示与语音也归到独立通道，`AudioEvent.PhoneFocus.playbackRoute` 指明实际该操作的通道。
+某一路第一次出现、或换了通道时出
 `AudioEvent.StreamRouted`（带用途，不认识时标出来）。
 
 数据会话只实现 simple 流程，消息都在加密的控制连接上：
@@ -74,7 +76,7 @@ type 505 `{"voiceState":N}`（0 空闲，别的值当在用），UTF-8 JSON。�
    `Codec` 跟着这次的声明，UDP 时不带 `TCP` 头）。
 2. 手机对 SETUP 的应答按 CSeq 对应；200 时出 `DmsdpEvent.AudioSessionEstablished`。手机先回 200 再连 P。
 3. 手机 `msdp_trigger_method: TEARDOWN` → 回 200，输出 `DmsdpAction.CloseAudioTransport`。
-   新的 DataSessionID 触发时先拆旧的。
+   新的 DataSessionID 触发时先拆旧的。TCP 音频连接已断开时，即使手机用原会话号再次触发，也会重新监听并回送新端口。
 
 服务声明里扬声器是类型 4，数据会话消息里是 3，不能混用。音频连接的字节用 `feed(AUDIO, …)` 喂进来，
 状态、原始字节和拆出的音频包经构造时给的 `audio.AudioStreamListener` 同步交出（`AudioEvent`、`AudioPacket`）。
@@ -113,11 +115,13 @@ type 505 `{"voiceState":N}`（0 空闲，别的值当在用），UTF-8 JSON。�
 3. 手机连上 S（`DmsdpChannel.MIC`）：经 `audio.MicStreamListener` 交出 `MicEvent.Started`，调用方开始采集，
    每 20ms 用 `sendMicAudio` 送一块（PCM 是 16 位小端交错样本，AAC 是一个带 ADTS 头的帧），本类打包成要写的帧。
 4. 手机 `msdp_trigger_method: TEARDOWN`（或直接发 `TEARDOWN` 请求）→ 回 200，输出 `DmsdpAction.CloseMicTransport`；
-   `SET_PARAMETER` 带 `AudioParameter`（新的采样参数）→ 回 200、交出 `MicEvent.ParametersChanged`，之后按新参数送。
+   同一会话内的 `AudioParameter` 或再次触发时的 `ParaAudio` 可以只更新部分参数。缺省项沿用已协商的值，
+   完整给出采样率、位深和声道却省略编码时仍按比特率推断。仅格式实际变化时交出 `MicEvent.ParametersChanged`。
    新的 DataSessionID 触发时先拆旧的；手机关掉麦克风连接也结束这次会话。
 
 **上行打包**（`audio.MicPacketizer`）：外壳与媒体声音相同，每个 RTP 包一帧
 `0xAB ‖ 长度 BE16（含 IV）‖ IV16 ‖ AES-128-CTR(会话密钥)(RTP)`。RTP 头 12 字节，SSRC 固定 `0x0000044C`（录音流），
-时间戳 90kHz（连上时取手机时间同步给的时钟估计，没有就用本机时钟，之后按采样数走）。PCM 的 PT 是 0：一块最多 4096 字节，
+时间戳 90kHz。连上时取手机时间同步给的时钟估计，没有就用本机时钟。首块按实际等待录音的时长校正采样起点，之后按采样数走。
+PCM 的 PT 是 0：一块最多 4096 字节，
 每片至多 1024 字节数据，前面带 12 字节分片头（字节 1 是位置：1 第一片或唯一一片、2 中间、3 最后；字节 4～5 是分片序号；
 字节 10～11 是本片字节数，其余为 0），最后一片置 marker。AAC 的 PT 是 96，一帧一包，置 marker。

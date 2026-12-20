@@ -188,7 +188,7 @@ internal class SpeakerSession(
     /** 设备消息 module 4：手机的音频焦点消息。 */
     fun onFocusRecord(type: Int, data: ByteArray, nowMillis: Long, out: DmsdpSession.Outputs) = using(out) {
         val message = PhoneAudioFocus.parse(type, data)
-        emit(AudioEvent.PhoneFocus(message))
+        emit(AudioEvent.PhoneFocus(message, router.focusRoute(message)))
         router.onFocus(message)?.let { note(current?.info, it) }
         if (message.action == PhoneAudioFocus.Action.REQUEST) check?.onFocusRequest(message.focusType, nowMillis)
     }
@@ -394,7 +394,9 @@ internal class SpeakerSession(
         val codec = plan().codec
         check?.onTrigger()
         val active = current
-        if (active != null && active.info.dataSessionId == sessionId) {
+        // TCP 监听只接收一次。手机断开后复用同一会话号时，需要重新开监听再发 SETUP。
+        val disconnected = active?.info?.transport == AudioTransport.TCP && active.data?.finished == true
+        if (active != null && active.info.dataSessionId == sessionId && !disconnected) {
             note(active.info, "手机重复触发同一个数据会话，已回 200" + if (active.port != 0) "，重发 SETUP" else "")
             if (active.port != 0) sendSetup(active, nowMillis)
             return

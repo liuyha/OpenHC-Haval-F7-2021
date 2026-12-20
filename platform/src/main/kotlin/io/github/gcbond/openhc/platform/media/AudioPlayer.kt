@@ -16,7 +16,7 @@ import java.nio.ByteBuffer
  * - **线程**：[queuePcm] / [queueAac] 可以在任意线程调用（通常是协议线程），只复制数据、入队，不阻塞；
  *   解码和阻塞的 AudioTrack.write 都在本类自己的线程上做，[Listener] 也在那个线程上回调。
  * - **缓冲**（参数见 [AudioTuning]）：先攒够起播门槛再开始放；队列长期高于削峰目标就逐块丢最旧的，突发积压超过上限
- *   一次丢回目标；输出快放空（欠载，包括手机暂停播放）时暂停，重新攒够再放。策略在 [AudioJitterQueue]。
+ *   一次丢回目标；输出快放空时暂停，重新攒够再放。媒体短暂断流时先保持播放，包一到就继续写入。
  * - **输出**：按 [usage] 设音轨的用途（媒体、导航、提示与语音、通话，见 [AudioUsage.attributes]），音量跟系统对应的那一档走；
  *   设置里给媒体、导航、通话指定了声道号的按号建（[AudioTuning.streamFor]，建音轨见 [PcmTrack]）；
  *   安卓 8.0 起按 [AudioTuning.lowLatency] 向系统要低延迟的输出路径。本类不申请音频焦点（见 [AudioFocusController]），
@@ -111,7 +111,7 @@ class AudioPlayer(
 
         /** 出错：AudioTrack 或解码器建不起来、写失败等。[fatal] 为 true 时之后不再出声。 */
         class Failed(val detail: String, val fatal: Boolean) : Event() {
-            override fun toString() = (if (fatal) "播放失败，之后不再出声：" else "播放出错：") + detail
+            override fun toString() = (if (fatal) "播放失败，当前播放器停止：" else "播放出错：") + detail
         }
     }
 
@@ -144,6 +144,7 @@ class AudioPlayer(
     private var trackChannels = 0
     private var trackFrameBytes = 4
     private var framesWritten = 0L
+    private var lastMediaWriteNanos = 0L
     private var playing = false
     private var started = false
     private var dead = false
@@ -274,6 +275,7 @@ class AudioPlayer(
         } catch (e: Exception) {
             emit(Event.Failed("${e.javaClass.simpleName}：${e.message}", fatal = true))
         } finally {
+            close() // 播放线程因故障退出时也关队列，丢弃在途数据。
             release()
         }
     }
@@ -389,6 +391,7 @@ class AudioPlayer(
             done += n
         }
         framesWritten += done / trackFrameBytes
+        if (usage == AudioUsage.MEDIA && done > 0) lastMediaWriteNanos = System.nanoTime()
     }
 
     /** 调用方要的音量变了（或刚建好音轨，[force]）就设到音轨上。 */
@@ -413,6 +416,9 @@ class AudioPlayer(
     private fun checkStarved() {
         val t = track ?: return
         if (!playing || queue.bufferedFrames > 0) return
+        // 小艺结束后音乐会短暂停包（实车约 784ms）。此时保持音轨播放，避免刚点播放又暂停、重攒缓冲。
+        // 不补静音、不重放旧数据。导航等短音仍要及时结束以释放焦点。
+        if (usage == AudioUsage.MEDIA && System.nanoTime() - lastMediaWriteNanos < MEDIA_GAP_NANOS) return
         val head = t.playbackHeadPosition.toLong() and UINT32
         val left = (framesWritten - head) and UINT32
         if (left <= trackRate.toLong() * LOW_WATER_MILLIS / 1000) {
@@ -488,9 +494,9 @@ class AudioPlayer(
             val mediaFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels)
             mediaFormat.setByteBuffer("csd-0", ByteBuffer.wrap(csd))
             val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            decoder = codec // 配置或启动失败时由 decoderFailed 释放。
             codec.configure(mediaFormat, null, null, 0)
             codec.start()
-            decoder = codec
             codec
         } catch (e: Exception) {
             decoderFailed("建不起 AAC 解码器：${e.javaClass.simpleName}：${e.message}")
@@ -501,7 +507,7 @@ class AudioPlayer(
     /** 取出解码器里已经解好的 PCM 写进音轨。第一次最多等 [waitUs]，拿到一块之后不再等。 */
     private fun drain(codec: MediaCodec, waitUs: Long) {
         var wait = waitUs
-        while (!closed) {
+        while (!closed && !dead) {
             val index = codec.dequeueOutputBuffer(info, wait)
             when {
                 index >= 0 -> {
@@ -514,6 +520,8 @@ class AudioPlayer(
                             output.get(pcm, 0, info.size)
                             decoderOutFrames += info.size / trackFrameBytes
                             writePcm(pcm, 0, info.size)
+                            // 只统计连续失败，避免长时间播放中零散的坏帧累计到上限。
+                            decoderErrors = 0
                         }
                     }
                     codec.releaseOutputBuffer(index, false)
@@ -592,6 +600,7 @@ class AudioPlayer(
     private companion object {
         const val POLL_MILLIS = 10L
         const val LATENCY_REFRESH_NANOS = 250_000_000L
+        const val MEDIA_GAP_NANOS = 1_000_000_000L
 
         /** 队列空着、音轨剩余时长不超过这个阈值时暂停。 */
         const val LOW_WATER_MILLIS = 10L
