@@ -20,7 +20,7 @@ const defaults = {
   audio: true, mic: true, gain: 0, delay: 0, codec: 'PCM', split: true,
 };
 const vehicle = 'Haval F7 2021';
-const version = '1.0.0';
+const version = '0.1.0';
 // 车机的无线状态与 USB 投屏会话相互独立。原型不读取浏览器所在设备的硬件。
 const radioExamples = [
   { name: '蓝牙', status: '已开启', glyph: 'bluetooth' },
@@ -196,7 +196,7 @@ function aboutDevice() {
   ];
   return `<div class="device-banner">
       <h3>${vehicle}</h3>
-      <p>OpenHC V ${version} · 构建号 10000</p>
+      <p>OpenHC V ${version} · 构建号 100</p>
       <p>Fork 自 GGBondLab/OpenHC 的 0.3.0 版本</p>
     </div>
     <dl class="device-facts">

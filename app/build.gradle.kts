@@ -46,8 +46,8 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // versionCode = 主版本 × 10000 + 次版本 × 100 + 补丁号。
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 100
+        versionName = "0.1.0"
     }
 
     sourceSets {

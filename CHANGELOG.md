@@ -1,6 +1,6 @@
 # 更新记录
 
-## V 1.0.0 · 哈弗 F7 2021 款有线版（未发布）
+## V 0.1.0 · 哈弗 F7 2021 款有线版（2026-12-20）
 
 本项目 Fork 自 [GGBondLab/OpenHC](https://github.com/GGBondLab/OpenHC) 的 0.3.0 版本。
 
