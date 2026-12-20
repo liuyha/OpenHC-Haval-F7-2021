@@ -4,6 +4,35 @@
 
 本项目面向 **哈弗 F7 2021 款系列车机**。将 OpenHC 安装在车机上，用 USB 数据线连接支持 HiCar 的手机，即可在车机屏幕上使用手机导航、音乐和触控功能。本分支仅保留 USB 有线连接。
 
+## 界面预览
+
+以下截图来自 Android 8.1.0（API 27）模拟器，分辨率为 1920 × 720。截图时使用了[示例连接参数](docs/identity.example.json)，未连接手机。
+
+![高亮模式首页，显示开始有线连接、连接帮助和四个快捷设置入口](docs/screenshots/home.png)
+
+<details>
+<summary>查看暗黑模式首页和四个快捷设置页面</summary>
+
+![暗黑模式首页](docs/screenshots/home-dark.png)
+
+**投屏画面**
+
+![投屏画面设置，可调整帧率、清晰度、界面大小和全屏显示](docs/screenshots/display.png)
+
+**声音设置**
+
+![声音设置，可调整车机播放、麦克风、声音延后、导航增益和音频编码](docs/screenshots/audio.png)
+
+**主题设置**
+
+![主题设置，可选择玻璃拟态、新拟态或简约风格，并切换明暗模式](docs/screenshots/theme.png)
+
+**关于本机**
+
+![关于本机，显示车型、应用版本、屏幕分辨率、投屏状态和 Android 版本](docs/screenshots/about.png)
+
+</details>
+
 ## 使用前准备
 
 - **车机**需要运行 Android 6.0 或更高版本，允许安装 APK，支持 USB 主机模式和系统 VPN 授权。
