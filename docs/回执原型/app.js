@@ -20,7 +20,7 @@ const defaults = {
   audio: true, mic: true, gain: 0, delay: 0, codec: 'PCM', split: true,
 };
 const vehicle = 'Haval F7 2021';
-const version = '0.3.0';
+const version = '1.0.0';
 // 车机的无线状态与 USB 投屏会话相互独立。原型不读取浏览器所在设备的硬件。
 const radioExamples = [
   { name: '蓝牙', status: '已开启', glyph: 'bluetooth' },
@@ -154,7 +154,7 @@ function home() {
         ${shortcut('display', resolution + ' · ' + (prefs.fps ? prefs.fps + ' fps' : '自动帧率'))}
         ${shortcut('audio', prefs.audio ? '车机播放 · ' + prefs.codec : '手机播放')}
         ${shortcut('appearance', skins[prefs.skin] + ' · ' + modes[prefs.mode] + '模式')}
-        ${shortcut('about', 'OpenHC v' + version)}
+        ${shortcut('about', 'OpenHC V ' + version)}
       </div>
     </section>
   </main>`;
@@ -196,7 +196,8 @@ function aboutDevice() {
   ];
   return `<div class="device-banner">
       <h3>${vehicle}</h3>
-      <p>OpenHC v${version} · 构建号 300</p>
+      <p>OpenHC V ${version} · 构建号 10000</p>
+      <p>Fork 自 GGBondLab/OpenHC 的 0.3.0 版本</p>
     </div>
     <dl class="device-facts">
       ${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}

@@ -44,7 +44,8 @@
     <string name="mode">明暗模式</string>
     <string name="mode_summary">切换明暗时保留当前卡片风格</string>
     <string name="about">关于本机</string>
-    <string name="version_build">OpenHC v%1$s · 构建号 %2$d</string>
+    <string name="version_build">OpenHC V %1$s · 构建号 %2$d</string>
+    <string name="fork_source">Fork 自 GGBondLab/OpenHC 的 0.3.0 版本</string>
     <string name="projection_method">投屏方式</string>
     <string name="usb_projection">HiCar · USB 有线</string>
     <string name="projection_status">投屏状态</string>

@@ -32,6 +32,7 @@ internal fun AboutSection(screen: ScreenSpec, phase: Phase, status: VehicleStatu
             Text(stringResource(R.string.home_vehicle), style = carText(38, FontWeight.Bold, spacing = -1.3f), color = colors.Text)
             Spacer(Modifier.height(10.dp))
             RowDescription(stringResource(R.string.version_build, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+            RowDescription(stringResource(R.string.fork_source))
         }
     }
     Spacer(Modifier.height(13.dp))

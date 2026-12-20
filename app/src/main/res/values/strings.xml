@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">OpenHC</string>
-    <string name="home_version">OpenHC v%1$s</string>
+    <string name="home_version">OpenHC V %1$s</string>
 
     <!-- 操作 -->
     <string name="action_start">开始有线连接</string>

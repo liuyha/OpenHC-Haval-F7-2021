@@ -1,5 +1,7 @@
 # 第三方声明
 
+本项目 Fork 自 [GGBondLab/OpenHC](https://github.com/GGBondLab/OpenHC) 的 0.3.0 版本，沿用 [GPL-3.0-only](../LICENSE) 许可。
+
 ## 打包进应用的依赖
 
 | 组件 | 作者 | 许可 |
